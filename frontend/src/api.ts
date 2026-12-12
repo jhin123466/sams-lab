@@ -1,0 +1,141 @@
+import type { CoreBenchmark, DesignBrief, ModelOption, MoleculeItem, SynthItem } from './types'
+
+export async function fetchModels(): Promise<ModelOption[]> {
+  const res = await fetch('/api/models')
+  if (!res.ok) return []
+  const data = await res.json()
+  return data.models || []
+}
+
+export async function fetchCoreBenchmarks(): Promise<CoreBenchmark[]> {
+  const res = await fetch('/tools/list_core_benchmarks')
+  if (!res.ok) return []
+  const data = await res.json()
+  return data.cores || []
+}
+
+export async function discoverModels(params: {
+  provider: 'openai' | 'ollama'
+  baseUrl: string
+  apiKey: string
+}): Promise<{ ok: boolean; models: string[]; latency_ms?: number; error?: string }> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (params.apiKey.trim()) headers['X-API-Key'] = params.apiKey.trim()
+  const res = await fetch('/api/models/discover', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ provider: params.provider, base_url: params.baseUrl }),
+  })
+  if (!res.ok) return { ok: false, models: [], error: `HTTP ${res.status}` }
+  return res.json()
+}
+
+export async function downloadShortlistExport(items: MoleculeItem[], fmt: 'csv' | 'sdf'): Promise<void> {
+  const res = await fetch('/tools/export_shortlist', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items, fmt }),
+  })
+  if (!res.ok) throw new Error(`导出失败（HTTP ${res.status}）`)
+  const blob = await res.blob()
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = fmt === 'csv' ? 'sams_shortlist.csv' : 'sams_shortlist_3d.sdf'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  URL.revokeObjectURL(url)
+}
+
+export async function updateSessionShortlist(
+  sessionId: string,
+  payload: { pin_smiles?: string[]; reject_smiles?: string[]; reject_motifs?: string[] },
+): Promise<{ shortlist: MoleculeItem[]; rejected_motifs: string[] }> {
+  const res = await fetch('/tools/update_shortlist', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ session_id: sessionId, ...payload }),
+  })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return res.json()
+}
+
+export interface StreamHandlers {
+  onReasoning: (delta: string) => void
+  onContent: (delta: string) => void
+  onToolStart: (name: string, args: Record<string, unknown>) => void
+  onToolResult: (name: string, data: Record<string, unknown>) => void
+  onDone: (sessionId: string | null) => void
+  onError: (msg: string) => void
+}
+
+export async function streamChat(
+  params: {
+    messages: { role: 'user' | 'assistant'; content: string }[]
+    model: string
+    provider: string
+    baseUrl: string
+    apiKey: string
+    temperature?: number
+    brief: DesignBrief
+    sessionId: string | null
+  },
+  handlers: StreamHandlers,
+  signal?: AbortSignal,
+): Promise<void> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (params.apiKey.trim()) {
+    headers['X-API-Key'] = params.apiKey.trim()
+  }
+
+  const res = await fetch('/api/chat/stream', {
+    method: 'POST',
+    headers,
+    signal,
+    body: JSON.stringify({
+      messages: params.messages,
+      model: params.model,
+      provider: params.provider,
+      base_url: params.baseUrl,
+      temperature: params.temperature ?? 0.25,
+      brief: params.brief,
+      session_id: params.sessionId,
+    }),
+  })
+
+  if (!res.ok || !res.body) {
+    handlers.onError(`服务连接失败（HTTP ${res.status}）`)
+    return
+  }
+
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder('utf-8')
+  let buf = ''
+
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buf += decoder.decode(value, { stream: true })
+    const parts = buf.split('\n\n')
+    buf = parts.pop() || ''
+
+    for (const part of parts) {
+      const line = part.trim()
+      if (!line.startsWith('data:')) continue
+      const raw = line.slice(5).trim()
+      if (!raw) continue
+      try {
+        const ev = JSON.parse(raw)
+        if (ev.type === 'reasoning') handlers.onReasoning(ev.delta || '')
+        else if (ev.type === 'content') handlers.onContent(ev.delta || '')
+        else if (ev.type === 'tool_start') handlers.onToolStart(ev.name, ev.args || {})
+        else if (ev.type === 'tool_result') handlers.onToolResult(ev.name, ev.data || {})
+        else if (ev.type === 'done') handlers.onDone(ev.session_id || null)
+        else if (ev.type === 'error') handlers.onError(ev.message || '未知错误')
+      } catch {
+        // ignore partial json
+      }
+    }
+  }
+}

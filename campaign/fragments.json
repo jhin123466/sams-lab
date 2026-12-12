@@ -1,0 +1,681 @@
+{
+ "23a7d916": {
+  "id": "23a7d916",
+  "kind": "sub",
+  "smiles": "*Br",
+  "formula": "Br",
+  "n_heavy": 1,
+  "family": "atom",
+  "name": "Br",
+  "needs_name": false,
+  "marker_forms": [
+   "*Br"
+  ]
+ },
+ "e8ecd17b": {
+  "id": "e8ecd17b",
+  "kind": "sub",
+  "smiles": "*C",
+  "formula": "CH3",
+  "n_heavy": 1,
+  "family": "atom",
+  "name": "Me",
+  "needs_name": false,
+  "marker_forms": [
+   "*C"
+  ]
+ },
+ "b219689f": {
+  "id": "b219689f",
+  "kind": "sub",
+  "smiles": "*C#N",
+  "formula": "CN",
+  "n_heavy": 2,
+  "family": "group",
+  "name": "CN",
+  "needs_name": false,
+  "marker_forms": [
+   "*C#N"
+  ]
+ },
+ "85bcba4c": {
+  "id": "85bcba4c",
+  "kind": "sub",
+  "smiles": "*C(C)(C)C",
+  "formula": "C4H9",
+  "n_heavy": 4,
+  "family": "group",
+  "name": "tBu",
+  "needs_name": false,
+  "marker_forms": [
+   "*C(C)(C)C"
+  ]
+ },
+ "114f1e42": {
+  "id": "114f1e42",
+  "kind": "sub",
+  "smiles": "*C(F)(F)F",
+  "formula": "CF3",
+  "n_heavy": 4,
+  "family": "group",
+  "name": "CF3",
+  "needs_name": false,
+  "marker_forms": [
+   "*C(F)(F)F"
+  ]
+ },
+ "2c5a6f8c": {
+  "id": "2c5a6f8c",
+  "kind": "sub",
+  "smiles": "*Cl",
+  "formula": "Cl",
+  "n_heavy": 1,
+  "family": "atom",
+  "name": "Cl",
+  "needs_name": false,
+  "marker_forms": [
+   "*Cl"
+  ]
+ },
+ "e607a0b0": {
+  "id": "e607a0b0",
+  "kind": "sub",
+  "smiles": "*F",
+  "formula": "F",
+  "n_heavy": 1,
+  "family": "atom",
+  "name": "F",
+  "needs_name": false,
+  "marker_forms": [
+   "*F"
+  ]
+ },
+ "ba78a90e": {
+  "id": "ba78a90e",
+  "kind": "sub",
+  "smiles": "*I",
+  "formula": "I",
+  "n_heavy": 1,
+  "family": "atom",
+  "name": "I",
+  "needs_name": false,
+  "marker_forms": [
+   "*I"
+  ]
+ },
+ "97a2ea32": {
+  "id": "97a2ea32",
+  "kind": "sub",
+  "smiles": "*N(c1ccc(C)cc1)c1ccc(C)cc1",
+  "formula": "C14H14N",
+  "n_heavy": 15,
+  "family": "amine",
+  "name": "N(Tol-p)2",
+  "needs_name": false,
+  "marker_forms": [
+   "*N(c1ccc(C)cc1)c1ccc(C)cc1"
+  ],
+  "named_by": "human"
+ },
+ "f4d4b130": {
+  "id": "f4d4b130",
+  "kind": "sub",
+  "smiles": "*OC",
+  "formula": "CH3O",
+  "n_heavy": 2,
+  "family": "group",
+  "name": "OMe",
+  "needs_name": false,
+  "marker_forms": [
+   "*OC"
+  ]
+ },
+ "d81b54be": {
+  "id": "d81b54be",
+  "kind": "sub",
+  "smiles": "*OCC=C",
+  "formula": "C3H5O",
+  "n_heavy": 4,
+  "family": "group",
+  "name": "O-Allyl",
+  "needs_name": false,
+  "marker_forms": [
+   "*OCC=C"
+  ],
+  "named_by": "human"
+ },
+ "d178a324": {
+  "id": "d178a324",
+  "kind": "sub",
+  "smiles": "*OCCOC",
+  "formula": "C3H7O2",
+  "n_heavy": 5,
+  "family": "group",
+  "name": "O-C2-OMe",
+  "needs_name": false,
+  "marker_forms": [
+   "*OCCOC"
+  ],
+  "named_by": "human"
+ },
+ "0f265938": {
+  "id": "0f265938",
+  "kind": "sub",
+  "smiles": "*S(C)(=O)=O",
+  "formula": "CH3O2S",
+  "n_heavy": 4,
+  "family": "group",
+  "name": "SO2Me",
+  "needs_name": false,
+  "marker_forms": [
+   "*S(C)(=O)=O"
+  ]
+ },
+ "ffb821ee": {
+  "id": "ffb821ee",
+  "kind": "sub",
+  "smiles": "*SC",
+  "formula": "CH3S",
+  "n_heavy": 2,
+  "family": "group",
+  "name": "SMe",
+  "needs_name": false,
+  "marker_forms": [
+   "*SC"
+  ]
+ },
+ "fa0d1972": {
+  "id": "fa0d1972",
+  "kind": "sub",
+  "smiles": "*[N+](=O)[O-]",
+  "formula": "NO2",
+  "n_heavy": 3,
+  "family": "amine",
+  "name": "N-Ar3",
+  "needs_name": true,
+  "marker_forms": [
+   "*[N+](=O)[O-]"
+  ]
+ },
+ "a904860b": {
+  "id": "a904860b",
+  "kind": "sub",
+  "smiles": "*c1cc(OC)cc(OC)c1",
+  "formula": "C8H9O2",
+  "n_heavy": 10,
+  "family": "ring",
+  "name": "Ph(3-OMe,5-OMe)",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1cc(OC)cc(OC)c1"
+  ]
+ },
+ "61efc13f": {
+  "id": "61efc13f",
+  "kind": "sub",
+  "smiles": "*c1ccc(-c2ccc3c(c2)c2ccccc2n3CCCCP(=O)(O)O)cc1",
+  "formula": "C22H21NO3P",
+  "n_heavy": 27,
+  "family": "anchor",
+  "name": "Ph(4-Cz(9-C4P))",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1ccc(-c2ccc3c(c2)c2ccccc2n3CCCCP(=O)(O)O)cc1"
+  ],
+  "named_by": "human"
+ },
+ "37da1ccc": {
+  "id": "37da1ccc",
+  "kind": "sub",
+  "smiles": "*c1ccc(-c2ccc3c(c2)c2ccccc2n3CCCCP(=O)(O)O)s1",
+  "formula": "C20H19NO3PS",
+  "n_heavy": 26,
+  "family": "anchor",
+  "name": "Th(2)-5-Cz(9-C4P)",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1ccc(-c2ccc3c(c2)c2ccccc2n3CCCCP(=O)(O)O)s1"
+  ],
+  "named_by": "human"
+ },
+ "641898df": {
+  "id": "641898df",
+  "kind": "sub",
+  "smiles": "*c1ccc(C)s1",
+  "formula": "C5H5S",
+  "n_heavy": 6,
+  "family": "ring",
+  "name": "Th(2)-5-Me",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1ccc(C)s1"
+  ],
+  "named_by": "human"
+ },
+ "6b3abd81": {
+  "id": "6b3abd81",
+  "kind": "sub",
+  "smiles": "*c1ccc(Cl)cc1",
+  "formula": "C6H4Cl",
+  "n_heavy": 7,
+  "family": "ring",
+  "name": "Ph(4-Cl)",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1ccc(Cl)cc1"
+  ]
+ },
+ "75a24b2f": {
+  "id": "75a24b2f",
+  "kind": "sub",
+  "smiles": "*c1ccc(F)cc1",
+  "formula": "C6H4F",
+  "n_heavy": 7,
+  "family": "ring",
+  "name": "Ph(4-F)",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1ccc(F)cc1"
+  ]
+ },
+ "32ff6125": {
+  "id": "32ff6125",
+  "kind": "sub",
+  "smiles": "*c1ccc(N(c2ccccc2)c2ccccc2)cc1",
+  "formula": "C18H14N",
+  "n_heavy": 19,
+  "family": "ring",
+  "name": "Ph(4-NPh2)",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1ccc(N(c2ccccc2)c2ccccc2)cc1"
+  ],
+  "named_by": "human"
+ },
+ "2a01ed48": {
+  "id": "2a01ed48",
+  "kind": "sub",
+  "smiles": "*c1ccc(OC)c(F)c1",
+  "formula": "C7H6FO",
+  "n_heavy": 9,
+  "family": "ring",
+  "name": "Ph(3-F,4-OMe)",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1ccc(OC)c(F)c1"
+  ]
+ },
+ "7c31f8b5": {
+  "id": "7c31f8b5",
+  "kind": "sub",
+  "smiles": "*c1ccc(OC)cc1",
+  "formula": "C7H7O",
+  "n_heavy": 8,
+  "family": "ring",
+  "name": "Ph(4-OMe)",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1ccc(OC)cc1"
+  ]
+ },
+ "55e724ef": {
+  "id": "55e724ef",
+  "kind": "sub",
+  "smiles": "*c1ccc(OC)cc1OC",
+  "formula": "C8H9O2",
+  "n_heavy": 10,
+  "family": "ring",
+  "name": "Ph(2-OMe,4-OMe)",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1ccc(OC)cc1OC"
+  ]
+ },
+ "5e342fc4": {
+  "id": "5e342fc4",
+  "kind": "sub",
+  "smiles": "*c1ccc2c(c1)c1cc(Br)ccc1n2CCCCP(=O)(O)O",
+  "formula": "C16H16BrNO3P",
+  "n_heavy": 22,
+  "family": "anchor",
+  "name": "Cz(3-yl,6-Br,9-C4P)",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1ccc2c(c1)c1cc(Br)ccc1n2CCCCP(=O)(O)O"
+  ],
+  "named_by": "human"
+ },
+ "7484ff54": {
+  "id": "7484ff54",
+  "kind": "sub",
+  "smiles": "*c1ccc2c(c1)c1ccccc1n2-c1ccccc1",
+  "formula": "C18H12N",
+  "n_heavy": 19,
+  "family": "ring",
+  "name": "Cz(3-yl,9-Ph)",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1ccc2c(c1)c1ccccc1n2-c1ccccc1"
+  ],
+  "named_by": "human"
+ },
+ "e563244c": {
+  "id": "e563244c",
+  "kind": "sub",
+  "smiles": "*c1ccc2c(c1)c1ccccc1n2CCCCP(=O)(O)O",
+  "formula": "C16H17NO3P",
+  "n_heavy": 21,
+  "family": "anchor",
+  "name": "Cz(3-yl,9-C4P)",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1ccc2c(c1)c1ccccc1n2CCCCP(=O)(O)O"
+  ],
+  "named_by": "human"
+ },
+ "633fe21f": {
+  "id": "633fe21f",
+  "kind": "sub",
+  "smiles": "*c1cccc(Cl)c1",
+  "formula": "C6H4Cl",
+  "n_heavy": 7,
+  "family": "ring",
+  "name": "Ph(3-Cl)",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1cccc(Cl)c1"
+  ]
+ },
+ "c8f62538": {
+  "id": "c8f62538",
+  "kind": "sub",
+  "smiles": "*c1cccc(F)c1",
+  "formula": "C6H4F",
+  "n_heavy": 7,
+  "family": "ring",
+  "name": "Ph(3-F)",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1cccc(F)c1"
+  ]
+ },
+ "50f16517": {
+  "id": "50f16517",
+  "kind": "sub",
+  "smiles": "*c1cccc(OC)c1",
+  "formula": "C7H7O",
+  "n_heavy": 8,
+  "family": "ring",
+  "name": "Ph(3-OMe)",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1cccc(OC)c1"
+  ]
+ },
+ "a8ee31f0": {
+  "id": "a8ee31f0",
+  "kind": "sub",
+  "smiles": "*c1ccccc1",
+  "formula": "C6H5",
+  "n_heavy": 6,
+  "family": "ring",
+  "name": "Ph",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1ccccc1"
+  ]
+ },
+ "ba9f2869": {
+  "id": "ba9f2869",
+  "kind": "sub",
+  "smiles": "*c1ccccc1Cl",
+  "formula": "C6H4Cl",
+  "n_heavy": 7,
+  "family": "ring",
+  "name": "Ph(2-Cl)",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1ccccc1Cl"
+  ]
+ },
+ "c52cacc8": {
+  "id": "c52cacc8",
+  "kind": "sub",
+  "smiles": "*c1ccccc1F",
+  "formula": "C6H4F",
+  "n_heavy": 7,
+  "family": "ring",
+  "name": "Ph(2-F)",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1ccccc1F"
+  ]
+ },
+ "90594853": {
+  "id": "90594853",
+  "kind": "sub",
+  "smiles": "*c1ccccc1OC",
+  "formula": "C7H7O",
+  "n_heavy": 8,
+  "family": "ring",
+  "name": "Ph(2-OMe)",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1ccccc1OC"
+  ]
+ },
+ "9e0c0092": {
+  "id": "9e0c0092",
+  "kind": "sub",
+  "smiles": "*c1cccs1",
+  "formula": "C4H3S",
+  "n_heavy": 5,
+  "family": "ring",
+  "name": "Th(2)",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1cccs1"
+  ]
+ },
+ "f7c514c4": {
+  "id": "f7c514c4",
+  "kind": "sub",
+  "smiles": "*c1ccsc1",
+  "formula": "C4H3S",
+  "n_heavy": 5,
+  "family": "ring",
+  "name": "Th(3)",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1ccsc1"
+  ]
+ },
+ "96706cef": {
+  "id": "96706cef",
+  "kind": "chain",
+  "smiles": "*CCC(=O)O",
+  "formula": "C3H5O2",
+  "n_heavy": 5,
+  "family": "anchor",
+  "name": "C3-COOH",
+  "needs_name": false,
+  "marker_forms": [
+   "*CCC(=O)O"
+  ]
+ },
+ "6bd26df3": {
+  "id": "6bd26df3",
+  "kind": "chain",
+  "smiles": "*CCCCCCP(=O)(O)O",
+  "formula": "C6H14O3P",
+  "n_heavy": 10,
+  "family": "anchor",
+  "name": "P-C6",
+  "needs_name": false,
+  "marker_forms": [
+   "*CCCCCCP(=O)(O)O"
+  ]
+ },
+ "31fd7509": {
+  "id": "31fd7509",
+  "kind": "chain",
+  "smiles": "*CCCCP(=O)(O)O",
+  "formula": "C4H10O3P",
+  "n_heavy": 8,
+  "family": "anchor",
+  "name": "P-C4",
+  "needs_name": false,
+  "marker_forms": [
+   "*CCCCP(=O)(O)O"
+  ]
+ },
+ "eecd41ed": {
+  "id": "eecd41ed",
+  "kind": "chain",
+  "smiles": "*CCCP(=O)(O)O",
+  "formula": "C3H8O3P",
+  "n_heavy": 7,
+  "family": "anchor",
+  "name": "P-C3",
+  "needs_name": false,
+  "marker_forms": [
+   "*CCCP(=O)(O)O"
+  ]
+ },
+ "75c08ba7": {
+  "id": "75c08ba7",
+  "kind": "chain",
+  "smiles": "*CCP(=O)(O)O",
+  "formula": "C2H6O3P",
+  "n_heavy": 6,
+  "family": "anchor",
+  "name": "P-C2",
+  "needs_name": false,
+  "marker_forms": [
+   "*CCP(=O)(O)O"
+  ]
+ },
+ "305e3e7b": {
+  "id": "305e3e7b",
+  "kind": "chain",
+  "smiles": "*CP(=O)(O)O",
+  "formula": "CH4O3P",
+  "n_heavy": 5,
+  "family": "anchor",
+  "name": "P-C1",
+  "needs_name": false,
+  "marker_forms": [
+   "*CP(=O)(O)O"
+  ]
+ },
+ "8fe239d9": {
+  "id": "8fe239d9",
+  "kind": "chain",
+  "smiles": "*c1cc(-n2c3ccc(C)cc3c3cc(C)ccc32)cc(P(=O)(O)O)c1",
+  "formula": "C20H17NO3P",
+  "n_heavy": 25,
+  "family": "anchor",
+  "name": "Ph(3-Cz(3,6-Me2),5-PO3H2)",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1cc(-n2c3ccc(C)cc3c3cc(C)ccc32)cc(P(=O)(O)O)c1"
+  ],
+  "named_by": "human"
+ },
+ "977be1af": {
+  "id": "977be1af",
+  "kind": "chain",
+  "smiles": "*c1ccc(/C=C(/C#N)C(=O)O)cc1",
+  "formula": "C10H6NO2",
+  "n_heavy": 13,
+  "family": "anchor",
+  "name": "CN-vinyl-acid",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1ccc(/C=C(/C#N)C(=O)O)cc1"
+  ]
+ },
+ "72aa30d6": {
+  "id": "72aa30d6",
+  "kind": "chain",
+  "smiles": "*c1ccc(C(=O)O)cc1",
+  "formula": "C7H5O2",
+  "n_heavy": 9,
+  "family": "ring",
+  "name": "Ph(4-COOH)",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1ccc(C(=O)O)cc1"
+  ]
+ },
+ "c7e92385": {
+  "id": "c7e92385",
+  "kind": "chain",
+  "smiles": "*c1ccc(C=C(C#N)C(=O)O)cc1",
+  "formula": "C10H6NO2",
+  "n_heavy": 13,
+  "family": "anchor",
+  "name": "Ph(4-CN-vinyl-acid)",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1ccc(C=C(C#N)C(=O)O)cc1"
+  ],
+  "named_by": "human"
+ },
+ "17d8d6bb": {
+  "id": "17d8d6bb",
+  "kind": "chain",
+  "smiles": "*c1ccc(CC(P(=O)(O)O)P(=O)(O)O)cc1",
+  "formula": "C8H11O6P2",
+  "n_heavy": 16,
+  "family": "anchor",
+  "name": "Ph(4-CH(PO3H2)2)",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1ccc(CC(P(=O)(O)O)P(=O)(O)O)cc1"
+  ],
+  "named_by": "human"
+ },
+ "1da6298e": {
+  "id": "1da6298e",
+  "kind": "chain",
+  "smiles": "*c1ccc(CCP(=O)(O)O)cc1",
+  "formula": "C8H10O3P",
+  "n_heavy": 12,
+  "family": "anchor",
+  "name": "Ph(4-C2-PO3H2)",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1ccc(CCP(=O)(O)O)cc1"
+  ],
+  "named_by": "human"
+ },
+ "78b06dad": {
+  "id": "78b06dad",
+  "kind": "chain",
+  "smiles": "*c1ccc(P(=O)(O)O)cc1",
+  "formula": "C6H6O3P",
+  "n_heavy": 10,
+  "family": "anchor",
+  "name": "Ph(4-PO3H2)",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1ccc(P(=O)(O)O)cc1"
+  ],
+  "named_by": "human"
+ },
+ "9fd66a68": {
+  "id": "9fd66a68",
+  "kind": "chain",
+  "smiles": "*c1cccc(P(=O)(O)O)c1",
+  "formula": "C6H6O3P",
+  "n_heavy": 10,
+  "family": "anchor",
+  "name": "Ph(3-PO3H2)",
+  "needs_name": false,
+  "marker_forms": [
+   "*c1cccc(P(=O)(O)O)c1"
+  ],
+  "named_by": "human"
+ }
+}

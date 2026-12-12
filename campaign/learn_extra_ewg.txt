@@ -1,0 +1,7 @@
+O=P(O)(O)CCCCCCn1c2ccc(C(F)(F)F)cc2c2cc(C(F)(F)F)ccc21
+N#Cc1ccc2c3ccc(C#N)cc3n(CCCCCCP(=O)(O)O)c2c1
+CS(=O)(=O)c1ccc2c3ccc(S(C)(=O)=O)cc3n(CCCCCCP(=O)(O)O)c2c1
+O=[N+]([O-])c1ccc2c3ccc([N+](=O)[O-])cc3n(CCCCCCP(=O)(O)O)c2c1
+O=P(O)(O)CCCCCCn1c2ccc(C(F)(F)F)cc2c2ccccc21
+O=P(O)(O)CCCCCCn1c2ccc(C#N)cc2c2ccccc21
+O=P(O)(O)CCCCCCn1c2ccc(S(C)(=O)=O)cc2c2ccccc21

@@ -1,0 +1,105 @@
+# SAMs Lab — Perovskite SAM Hole-Transport Discovery Agent
+
+An interactive human-in-the-loop discovery platform for self-assembled monolayer (SAM) hole-transport materials in inverted perovskite solar cells.
+
+![SAMs Lab Home](docs/assets/01_home_hero.png)
+
+## Key Capabilities
+
+1. **Unified Physics-Driven `DesignBrief`**
+   - Single energy-level input: perovskite VBM (`perovskite_vbm`, 0.01 eV precision) with tight alignment window `[VBM + 0.01, VBM + 0.10] eV` and **HOMO-first tiered ranking** (extraction barrier risk flagged below `VBM + 0.01 eV`).
+   - Molecular dipole window (`2.0–4.0 D`, scalar `MACE ft821` on `GFN2-xTB` equilibrium geometry), two-sided wettability window (`logP 2.0–4.5`), fixed phosphonic/carboxylic anchors, and `SA <= 2.5` fast synthesis gate.
+2. **Strict DFT Truth vs. Surrogate Provenance Boundary**
+   - **19 aromatic cores** (planar, angular isomers including true `[c,g]` 4PADCB & `[a,c]` A-4PADCB, plus 3D spiro/butterfly anti-aggregation cores) — **100% precomputed at `B3LYP/def2-SVP @ GFN2-xTB`**.
+   - **821 unified DFT library** + **269 read-only literature SAM reference library** (strictly isolated from generation seeds; never mixes heterogeneous literature HOMO/LUMO values).
+   - Every candidate card explicitly displays a **`DFT 真值`** (B3LYP/def2-SVP truth hit) or **`代理预测`** (surrogate prediction) badge.
+3. **Three Explicit Discovery Routes**
+   - **① Quick Design**: Instant lookup across the 269 literature library and 821 DFT library.
+   - **② Full Exploration**: Multi-core batch generation and physical evaluation across all 19 core families.
+   - **③ Stepwise Co-Design**: User-selected core from the 19-core DFT benchmark drawer, alkyl chain length (`2C/3C/4C/6C`), substitution mode (`symmetric` / `mono` / `asymmetric`), strict positional scanning (`strict_subs`), cross-round deduplication (`DesignSession`), and curated `Shortlist`.
+4. **Standalone Modern UI + Flexible LLM Backends**
+   - Single-port React + TypeScript + Tailwind SPA (`http://127.0.0.1:8000`) with streaming reasoning display, energy alignment rulers, 19-core picker, one-click card refinement, multi-thread conversation history, and **CSV / GFN2-xTB 3D SDF** Shortlist export.
+   - Supports any **OpenAI-compatible** endpoint (DeepSeek, OpenRouter, vLLM, etc.) and **Ollama** (local or cloud) with live model discovery.
+
+![Quick Design Cards](docs/assets/03_quick_design_cards.png)
+
+## Included Surrogate Models (Git LFS)
+
+Make sure [Git LFS](https://git-lfs.com/) is installed before cloning so the two surrogate checkpoints download automatically:
+
+| File | Size | Purpose | Accuracy |
+|---|---:|---|---|
+| `models/tm_homo_ft_head_821.pt` | ~185 MB | Fine-tuned Transformer-M HOMO predictor (`B3LYP/def2-SVP` frame) | Holdout MAE `0.094 eV`, full-set `0.035 eV` (`r = 0.989`) |
+| `models/samdomain_dipole_ft821.model` | ~53 MB | Fine-tuned MACE dipole predictor on `GFN2-xTB` geometry | MAE `0.771 D` |
+
+## Quick Start
+
+### 1. Clone with Git LFS
+
+```bash
+git lfs install
+git clone https://github.com/jhin123466/sams-lab.git
+cd sams-lab
+git lfs pull
+```
+
+### 2. Install Python Dependencies
+
+Python 3.10–3.12 with PyTorch (CUDA recommended, CPU supported) and `xtb` on `PATH` (or set `PEROV_XTB_BIN`):
+
+```bash
+pip install -r requirements.txt
+```
+
+> Install `xtb` via conda (`conda install -c conda-forge xtb`) or place the binary on your `PATH`.
+
+### 3. Launch SAMs Lab (Single Port `8000`)
+
+The prebuilt frontend bundle (`frontend/dist`) is included, so you can launch immediately:
+
+```bash
+python campaign/agent_server.py
+```
+
+Open **`http://127.0.0.1:8000`** in your browser, click the **Settings (设置)** icon in the top right, choose or add your LLM endpoint (DeepSeek, Ollama, OpenRouter, or any OpenAI-compatible API), and enter your API key.
+
+> Environment variables `OPENAI_API_KEY`, `OLLAMA_API_KEY`, or `SAMS_API_KEY` are also supported automatically.
+
+### 4. Optional: Rebuild Frontend After Editing UI
+
+```bash
+cd frontend
+npm install
+npm run build
+```
+
+### 5. Run Core Regression Tests
+
+```bash
+python campaign/smoke/test_agent_fixes.py
+```
+
+## Repository Structure
+
+```text
+sams-lab/
+├── campaign/            # FastAPI backend, streaming agent runtime, scoring, DFT truth layer
+│   ├── agent_server.py  # Main single-port server (API + SPA static host)
+│   ├── chat_runtime.py  # Streaming LLM + multi-turn tool-calling runtime
+│   ├── dft_truth.py     # Canonical B3LYP/def2-SVP DFT truth lookup layer
+│   ├── core_registry.py # 19 aromatic cores, tiered substitution modes, alkene filter
+│   └── data/            # 19-core DFT benchmarks, 821 DFT library, 269 self-scored cache
+├── frontend/            # React 19 + TypeScript + Vite + Tailwind SPA (+ prebuilt dist/)
+├── skills/              # Modular, device-agnostic chemistry skills (tm-homo, dipole, xtb, g16, etc.)
+├── models/              # Surrogate checkpoints (Git LFS: Transformer-M HOMO + MACE dipole)
+├── vendor/              # Minimal vendored Transformer-M & fixed-core enumeration modules
+├── data/                # 269 read-only literature SAM reference table & fixed-core seeds
+├── docs/                # Architecture guide (v3.1) & 10 Architecture Decision Records (ADRs)
+└── CONTEXT.md           # Domain ubiquitous language & glossary
+```
+
+## Documentation
+
+- Architecture & Guide: [docs/ARCHITECTURE_AND_GUIDE.md](docs/ARCHITECTURE_AND_GUIDE.md)
+- Domain Glossary: [CONTEXT.md](CONTEXT.md)
+- Architecture Decision Records: [docs/adr/](docs/adr/)

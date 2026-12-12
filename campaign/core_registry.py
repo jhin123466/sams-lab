@@ -1,0 +1,429 @@
+"""core_registry.py — 运行时动态扩展固定核（Core）与种子空间。
+
+为什么之前加 seeds 不生效：
+  `janusfc` 的核同时硬编码在两处：
+    1. `janusfc.filter.CORE_REGISTRY / CORE_ORDER / _CORE_PATTERNS`
+    2. `janusfc.fixedcore.CORE_TEMPLATES`
+  只加种子 SMILES 而不注册核，会被 `identify_core()` 直接忽略。
+
+本模块支持在运行时从 `EXTRA_CORES`（或自定义配置）向 `janusfc` 注入新核，
+并提供对应新核的合法磷酸锚定种子，使 `janus-generate` / `split-core` / `stage_filter`
+无需改动第三方包源码即可直接使用新核。
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from typing import Iterable
+
+HERE = Path(__file__).resolve().parent
+SKILLS = HERE.parent / "skills"
+
+# 预置可扩展新核（均带 N 位磷酸锚定支链位点，兼容 filter._analyze 与 _labels_generic）
+EXTRA_CORES = {
+    "phenothiazine": {
+        "template": "[13C]N1c2ccccc2Sc2ccccc12",
+        "smarts": "[#7X3]1c2ccccc2[#16]c2ccccc12",
+        "n_rings": 3,
+        "sites": {"*"},
+        "banned": set(),
+        "heavy_cap": 48,
+        "seed": "O=P(O)(O)CCN1c2ccccc2Sc2ccccc12",
+    },
+    "phenoxazine": {
+        "template": "[13C]N1c2ccccc2Oc2ccccc12",
+        "smarts": "[#7X3]1c2ccccc2[#8]c2ccccc12",
+        "n_rings": 3,
+        "sites": {"*"},
+        "banned": set(),
+        "heavy_cap": 48,
+        "seed": "O=P(O)(O)CCN1c2ccccc2Oc2ccccc12",
+    },
+    "dimethylacridine": {
+        "template": "[13C]N1c2ccccc2C(C)(C)c2ccccc12",
+        "smarts": "[#7X3]1c2ccccc2C(C)(C)c2ccccc12",
+        "n_rings": 3,
+        "sites": {"*"},
+        "banned": set(),
+        "heavy_cap": 50,
+        "seed": "CC1(C)c2ccccc2N(CCP(=O)(O)O)c2ccccc21",
+    },
+    "benzothienocarbazole": {
+        "template": "[13C]n1c2ccccc2c2cc3sc4ccccc4c3cc21",
+        "smarts": "[#6]1:[#6]:[#6]:[#6]2:[#6](:[#6]:1):[#7]:[#6]1:[#6]:[#6]3:[#6](:[#6]:[#6]:2:1):[#16]:[#6]1:[#6]:[#6]:[#6]:[#6]:[#6]:3:1",
+        "n_rings": 5,
+        "sites": {"*"},
+        "banned": set(),
+        "heavy_cap": 55,
+        "seed": "O=P(O)(O)CCn1c2ccccc2c2cc3sc4ccccc4c3cc21",
+    },
+    "benzocarbazole": {
+        "template": "[13C]n1c2ccccc2c2ccc3ccccc3c21",
+        "smarts": "[#7X3]1:[#6]2:[#6]:[#6]:[#6]:[#6]:[#6]:2:[#6]2:[#6]:[#6]:[#6]3:[#6]:[#6]:[#6]:[#6]:[#6]:3:[#6]:1:2",
+        "n_rings": 4,
+        "sites": {"*"},
+        "banned": set(),
+        "heavy_cap": 52,
+        "seed": "O=P(O)(O)CCn1c2ccccc2c2ccc3ccccc3c21",
+    },
+    "dibenzocarbazole": {
+        "template": "[13C]n1c2c(ccc3ccccc32)c2ccc3ccccc3c21",
+        "smarts": "[#7X3]1:[#6]2:[#6](:[#6]:[#6]:[#6]3:[#6]:[#6]:[#6]:[#6]:[#6]:3:2):[#6]2:[#6]:[#6]:[#6]3:[#6]:[#6]:[#6]:[#6]:[#6]:3:[#6]:1:2",
+        "n_rings": 5,
+        "sites": {"*"},
+        "banned": set(),
+        "heavy_cap": 56,
+        "seed": "O=P(O)(O)CCn1c2c(ccc3ccccc32)c2ccc3ccccc3c21",
+    },
+    "dithienopyrrole": {
+        "template": "[13C]n1c2ccsc2c2sccc21",
+        "smarts": "[#7X3]1:[#6]2:[#6]:[#6]:[#16]:[#6]:2:[#6]2:[#16]:[#6]:[#6]:[#6]:1:2",
+        "n_rings": 3,
+        "sites": {"*"},
+        "banned": set(),
+        "heavy_cap": 45,
+        "seed": "O=P(O)(O)CCn1c2ccsc2c2sccc21",
+    },
+    "indolocarbazole": {
+        "template": "[13C]n1c2ccccc2c2cc3[nH]c4ccccc4c3cc21",
+        "smarts": "[#6]1:[#6]:[#6]:[#6]2:[#6](:[#6]:1):[#7]:[#6]1:[#6]:[#6]3:[#6](:[#6]:[#6]:2:1):[#7H]:[#6]1:[#6]:[#6]:[#6]:[#6]:[#6]:3:1",
+        "n_rings": 5,
+        "sites": {"*"},
+        "banned": set(),
+        "heavy_cap": 55,
+        "seed": "O=P(O)(O)CCn1c2ccccc2c2cc3[nH]c4ccccc4c3cc21",
+    },
+    # ADR-0006: 新增 3 个非平面 / 非对称并环母核（抗聚集 & 推拉调控）
+    "asym_dibenzocarbazole": {
+        "template": "[13C]n1c2ccc3ccccc3c2c2ccc3ccccc3c21",
+        "smarts": "[#7X3]1:[#6]2:[#6]:[#6]:[#6]3:[#6]:[#6]:[#6]:[#6]:[#6]:3:[#6]:2:[#6]2:[#6]:[#6]:[#6]3:[#6]:[#6]:[#6]:[#6]:[#6]:3:[#6]:1:2",
+        "n_rings": 5,
+        "sites": {"*"},
+        "banned": set(),
+        "heavy_cap": 56,
+        "seed": "O=P(O)(O)CCn1c2ccc3ccccc3c2c2ccc3ccccc3c21",
+    },
+    "spiro_acridine": {
+        "template": "[13C]N1c2ccccc2C2(c3ccccc3-c3ccccc32)c2ccccc12",
+        "smarts": "[#7X3]1c2ccccc2[#6X4]2(c3ccccc3-c3ccccc32)c2ccccc12",
+        "n_rings": 6,
+        "sites": {"*"},
+        "banned": set(),
+        "heavy_cap": 60,
+        "seed": "O=P(O)(O)CCN1c2ccccc2C2(c3ccccc3-c3ccccc32)c2ccccc12",
+    },
+    "iminodibenzyl": {
+        "template": "[13C]N1c2ccccc2CCc2ccccc12",
+        "smarts": "[#7X3]1c2ccccc2[#6X4][#6X4]c2ccccc12",
+        "n_rings": 3,
+        "sites": {"*"},
+        "banned": set(),
+        "heavy_cap": 48,
+        "seed": "O=P(O)(O)CCN1c2ccccc2CCc2ccccc12",
+    },
+    # 折角异构体 5H-苯并呋喃并[3,2-c]咔唑（区别于线性 [3,2-b] 异构体 benzofurocarbazole）
+    "benzofuro_32c_carbazole": {
+        "template": "[13C]n1c2ccccc2c2c3oc4ccccc4c3ccc21",
+        "smarts": "[#7X3]1:[#6]2:[#6]:[#6]:[#6]:[#6]:[#6]:2:[#6]2:[#6]3:[#8]:[#6]4:[#6]:[#6]:[#6]:[#6]:[#6]:4:[#6]:3:[#6]:[#6]:[#6]:1:2",
+        "n_rings": 5,
+        "sites": {"*"},
+        "banned": set(),
+        "heavy_cap": 55,
+        "seed": "O=P(O)(O)CCCCn1c2ccccc2c2c3oc4ccccc4c3ccc21",
+    },
+    # 真正的 4PADCB 母核：7H-二苯并[c,g]咔唑（双苯环在远离 N 的内湾 [c,g]）
+    "dibenzocarbazole_cg": {
+        "template": "[13C]n1c2ccc3ccccc3c2c2c3ccccc3ccc21",
+        "smarts": "[#7X3]1:[#6]2:[#6]:[#6]:[#6]3:[#6]:[#6]:[#6]:[#6]:[#6]:3:[#6]:2:[#6]2:[#6]3:[#6]:[#6]:[#6]:[#6]:[#6]:3:[#6]:[#6]:[#6]:1:2",
+        "n_rings": 5,
+        "sites": {"*"},
+        "banned": set(),
+        "heavy_cap": 56,
+        "seed": "O=P(O)(O)CCCCn1c2ccc3ccccc3c2c2c3ccccc3ccc21",
+    },
+    # 真正的 A-4PADCB 母核：13H-二苯并[a,c]咔唑（单侧菲并咔唑）
+    "dibenzocarbazole_ac": {
+        "template": "[13C]n1c2ccccc2c2c3ccccc3c3ccccc3c21",
+        "smarts": "[#7X3]1:[#6]2:[#6]:[#6]:[#6]:[#6]:[#6]:2:[#6]2:[#6]3:[#6]:[#6]:[#6]:[#6]:[#6]:3:[#6]3:[#6]:[#6]:[#6]:[#6]:[#6]:3:[#6]:1:2",
+        "n_rings": 5,
+        "sites": {"*"},
+        "banned": set(),
+        "heavy_cap": 56,
+        "seed": "O=P(O)(O)CCCCn1c2ccccc2c2c3ccccc3c3ccccc3c21",
+    },
+    # 7H-苯并[c]咔唑（远离 N 侧并环，半 4PADCB 核）
+    "benzocarbazole_c": {
+        "template": "[13C]n1c2ccccc2c2c3ccccc3ccc21",
+        "smarts": "[#7X3]1:[#6]2:[#6]:[#6]:[#6]:[#6]:[#6]:2:[#6]2:[#6]3:[#6]:[#6]:[#6]:[#6]:[#6]:3:[#6]:[#6]:[#6]:1:2",
+        "n_rings": 4,
+        "sites": {"*"},
+        "banned": set(),
+        "heavy_cap": 52,
+        "seed": "O=P(O)(O)CCCCn1c2ccccc2c2c3ccccc3ccc21",
+    },
+    # 5H-苯并噻吩并[3,2-c]咔唑（折角 S-内湾，区别于线性 [3,2-b]）
+    "benzothieno_32c_carbazole": {
+        "template": "[13C]n1c2ccccc2c2c3sc4ccccc4c3ccc21",
+        "smarts": "[#7X3]1:[#6]2:[#6]:[#6]:[#6]:[#6]:[#6]:2:[#6]2:[#6]3:[#16]:[#6]4:[#6]:[#6]:[#6]:[#6]:[#6]:4:[#6]:3:[#6]:[#6]:[#6]:1:2",
+        "n_rings": 5,
+        "sites": {"*"},
+        "banned": set(),
+        "heavy_cap": 55,
+        "seed": "O=P(O)(O)CCCCn1c2ccccc2c2c3sc4ccccc4c3ccc21",
+    },
+    # 5,12-二氢吲哚并[3,2-c]咔唑（折角非对称，打破线性吲哚咔唑 0.00 D 零偶极）
+    "indolo_32c_carbazole": {
+        "template": "[13C]n1c2ccccc2c2c3[nH]c4ccccc4c3ccc21",
+        "smarts": "[#7X3]1:[#6]2:[#6]:[#6]:[#6]:[#6]:[#6]:2:[#6]2:[#6]3:[#7H]:[#6]4:[#6]:[#6]:[#6]:[#6]:[#6]:4:[#6]:3:[#6]:[#6]:[#6]:1:2",
+        "n_rings": 5,
+        "sites": {"*"},
+        "banned": set(),
+        "heavy_cap": 55,
+        "seed": "O=P(O)(O)CCCCn1c2ccccc2c2c3[nH]c4ccccc4c3ccc21",
+    },
+}
+
+
+def register_cores(names: Iterable[str] | None = None,
+                   custom: dict | None = None) -> list[str]:
+    """向 janusfc.filter 与 janusfc.fixedcore 动态注册核。返回已注册核名列表。"""
+    p = str(SKILLS / "janus-generate")
+    if p not in sys.path:
+        sys.path.insert(0, p)
+    import janus_generate as JG
+    JG._ensure_janusfc()
+
+    from rdkit import Chem
+    import janusfc.filter as F
+    import janusfc.fixedcore as FC
+
+    specs = dict(EXTRA_CORES)
+    if custom:
+        specs.update(custom)
+
+    target_names = list(specs.keys()) if names is None else [n for n in names if n in specs]
+    registered = []
+    for name in target_names:
+        spec = specs[name]
+        pat = Chem.MolFromSmarts(spec["smarts"])
+        if pat is None:
+            raise ValueError(f"核 {name} 的 SMARTS 无效: {spec['smarts']}")
+        F.CORE_REGISTRY[name] = {
+            "smarts": spec["smarts"],
+            "n_rings": int(spec.get("n_rings", 3)),
+            "sites": set(spec.get("sites", {"*"})),
+            "banned": set(spec.get("banned", set())),
+            "heavy_cap": int(spec.get("heavy_cap", 50)),
+        }
+        F._CORE_PATTERNS[name] = pat
+        FC.CORE_TEMPLATES[name] = spec["template"]
+        registered.append(name)
+
+    F.CORE_ORDER[:] = sorted(F.CORE_REGISTRY, key=lambda k: -F.CORE_REGISTRY[k]["n_rings"])
+    # 暂解除所有母核的位点硬约束，保留探索自由度
+    for cname in ("carbazole", "benzofurocarbazole"):
+        if cname in F.CORE_REGISTRY:
+            F.CORE_REGISTRY[cname]["sites"] = {"*"}
+            F.CORE_REGISTRY[cname]["banned"] = set()
+    # 同步刷新 fixedcore 内部导入的引用（CORE_ORDER / _CORE_PATTERNS 是可变容器，但保险起见也同步）
+    FC.CORE_ORDER[:] = F.CORE_ORDER
+
+    sp = str(SKILLS / "split-core")
+    if sp not in sys.path:
+        sys.path.insert(0, sp)
+    import split_core
+    if hasattr(split_core, "set_extra_seeds"):
+        split_core.set_extra_seeds(extra_seed_smiles(registered, custom=custom))
+
+    # 修复长核枚举优先相邻位点的问题：按「同位点标签对称优先 + 两点间拓扑距离降序」重排 slot_pairs
+    if not getattr(FC.FixedCoreSpace, "_distal_patched", False):
+        _orig_slot_pairs = FC.FixedCoreSpace.slot_pairs
+
+        def _distal_slot_pairs(self, core: str):
+            pairs = list(_orig_slot_pairs(self, core))
+            info = self.templates.get(core)
+            if not pairs or info is None:
+                return tuple(pairs)
+            dmat = Chem.GetDistanceMatrix(info.mol)
+            labels = info.slot_label or {}
+            n_idx = next((i for i in info.core_match if info.mol.GetAtomWithIdx(i).GetSymbol() == "N"), None)
+
+            def _score(pair):
+                s1, s2 = pair
+                i1, i2 = int(s1[1:]), int(s2[1:])
+                same_lab = 1 if labels.get(s1) == labels.get(s2) else 0
+                dist = float(dmat[i1][i2])
+                n_dist = (float(dmat[i1][n_idx]) + float(dmat[i2][n_idx])) if n_idx is not None else 0.0
+                return (-same_lab, -dist, -n_dist)
+
+            pairs.sort(key=_score)
+            return tuple(pairs)
+
+        FC.FixedCoreSpace.slot_pairs = _distal_slot_pairs
+        FC.FixedCoreSpace._distal_patched = True
+
+    # 修复 enumerate_pairs 默认把羧酸链 *CCC(=O)O 排第一导致每核配额被过滤清零的问题：
+    # 优先将经典直链膦酸（4C/2C/3C/6C）排在 space.chains 最前，羧酸排后
+    if not getattr(FC.FixedCoreSpace, "_chains_patched", False):
+        _orig_from_seeds = FC.FixedCoreSpace.from_seeds
+
+        @classmethod
+        def _prioritized_from_seeds(cls, seeds, *args, **kwargs):
+            sp = _orig_from_seeds(seeds, *args, **kwargs)
+            def _chain_rank(ch: str):
+                has_p = "P(=O)(O)O" in ch
+                is_aliph = has_p and ("c" not in ch.split("P(")[0])
+                pref_order = ("*CCCCP(=O)(O)O", "*CCP(=O)(O)O", "*CCCP(=O)(O)O", "*CCCCCCP(=O)(O)O")
+                pref_idx = pref_order.index(ch) if ch in pref_order else 99
+                return (0 if is_aliph else (1 if has_p else 2), pref_idx, ch)
+            sp.chains = tuple(sorted(sp.chains, key=_chain_rank))
+            return sp
+
+        FC.FixedCoreSpace.from_seeds = _prioritized_from_seeds
+        FC.FixedCoreSpace._chains_patched = True
+
+    return registered
+
+
+def extra_seed_smiles(names: Iterable[str] | None = None,
+                      custom: dict | None = None) -> list[str]:
+    """返回对应新核的合法种子 SMILES，供 FixedCoreSpace.from_seeds 激活新核。"""
+    specs = dict(EXTRA_CORES)
+    if custom:
+        specs.update(custom)
+    target_names = list(specs.keys()) if names is None else [n for n in names if n in specs]
+    return [specs[n]["seed"] for n in target_names if specs[n].get("seed")]
+
+
+def write_seed_file(path: Path, names: Iterable[str] | None = None,
+                    custom: dict | None = None) -> Path:
+    """把指定新核的种子写到文件（供 janus_generate.pool 的 seeds= 读取）。"""
+    seeds = extra_seed_smiles(names, custom=custom)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(seeds) + ("\n" if seeds else ""), encoding="utf-8")
+    return path
+
+
+_ALKENE_SMARTS = None
+
+
+def has_nonaromatic_alkene(smiles: str) -> bool:
+    """检测分子或片段是否含非芳香碳碳双键 C=C（如乙烯基、烯丙氧基、反式苯乙烯基）；
+    不误杀任何芳香环（苯/咔唑/萘/噻吩/呋喃）共轭键。
+    """
+    global _ALKENE_SMARTS
+    from rdkit import Chem
+
+    if _ALKENE_SMARTS is None:
+        _ALKENE_SMARTS = Chem.MolFromSmarts("[C]=[C]")
+    mol = Chem.MolFromSmiles(smiles)
+    if mol is None or _ALKENE_SMARTS is None:
+        return False
+    return bool(mol.HasSubstructMatch(_ALKENE_SMARTS))
+
+
+def enumerate_mode(space, core: str, chains: list[str], mode: str = "symmetric",
+                   limit: int = 4000):
+    """按三档取代模式（ADR-0006）生成候选 Candidate 迭代器：
+    - symmetric: 远端对称双取代（默认）
+    - mono: 远端优先单取代
+    - asymmetric: 远端非对称双取代（两不同基团交替组合）
+    自动过滤含非芳香碳碳双键 C=C 的光/卤素不稳定片段。
+    """
+    from rdkit import Chem
+    from janusfc.fixedcore import Candidate, N_SLOT
+
+    info = space.templates.get(core)
+    if info is None or not chains:
+        return
+    mode = (mode or "symmetric").strip().lower()
+
+    # 按化学类别交错排取代基，避免同一类别连续垄断前排，并自动剔除非芳香 C=C 片段
+    tiers = space.fragment_tiers()
+    ordered: list[str] = []
+    if tiers:
+        depth = max(len(v) for v in tiers.values())
+        for i in range(depth):
+            for vals in tiers.values():
+                if i < len(vals) and not has_nonaromatic_alkene(vals[i]):
+                    ordered.append(vals[i])
+    else:
+        ordered = [f for f in space.substituents if not has_nonaromatic_alkene(f)]
+
+    dmat = Chem.GetDistanceMatrix(info.mol)
+    n_idx = next((i for i in info.core_match if info.mol.GetAtomWithIdx(i).GetSymbol() == "N"), None)
+
+    if mode == "symmetric":
+        pairs = list(space.slot_pairs(core))
+        if not pairs:
+            return
+        n = 0
+        for frag in ordered:
+            for a, b in pairs:
+                for ch in chains:
+                    yield Candidate(core, tuple(sorted({N_SLOT: ch, a: frag, b: frag}.items())))
+                    n += 1
+                    if n >= limit:
+                        return
+        return
+
+    if mode == "mono":
+        ring_slots = list(info.ring_slots)
+        if n_idx is not None:
+            ring_slots.sort(key=lambda s: -float(dmat[int(s[1:])][n_idx]))
+        n = 0
+        for frag in ordered:
+            for slot in ring_slots:
+                for ch in chains:
+                    yield Candidate(core, tuple(sorted({N_SLOT: ch, slot: frag}.items())))
+                    n += 1
+                    if n >= limit:
+                        return
+        return
+
+    if mode == "asymmetric":
+        pairs = list(space.slot_pairs(core))
+        if not pairs or len(ordered) < 2:
+            return
+        n = 0
+        # 优先跨类/异基组合：i < j 遍历 ordered
+        for gap in range(1, min(len(ordered), 18)):
+            for i in range(len(ordered) - gap):
+                f1, f2 = ordered[i], ordered[i + gap]
+                if f1 == f2:
+                    continue
+                for a, b in pairs[:4]:
+                    for ch in chains:
+                        yield Candidate(core, tuple(sorted({N_SLOT: ch, a: f1, b: f2}.items())))
+                        n += 1
+                        if n >= limit:
+                            return
+        return
+
+    raise ValueError(f"未知取代模式 {mode!r}，可选: symmetric / mono / asymmetric")
+
+
+if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.path.insert(0, str(SKILLS / "split-core"))
+    sys.path.insert(0, str(SKILLS / "janus-generate"))
+    import janus_generate as JG
+    reg = register_cores()
+    from janusfc.fixedcore import FixedCoreSpace
+    from split_core import join, split
+
+    seeds = extra_seed_smiles()
+    print("已注册新核:", reg)
+
+    base = [ln.strip() for ln in JG.DEFAULT_SEEDS[0].read_text(encoding="utf-8").splitlines() if ln.strip()]
+    space = FixedCoreSpace.from_seeds(base + seeds)
+    print("激活的 templates:", sorted(space.templates.keys()))
+
+    from rdkit import Chem
+    for name, smi in zip(reg, seeds):
+        parts, why = split(smi)
+        rebuilt, rwhy = join(parts) if parts else (None, why)
+        ok = rebuilt is not None and Chem.CanonSmiles(rebuilt) == Chem.CanonSmiles(smi)
+        print(f"  {name:<22} split={parts['core'] if parts else why}  "
+              f"roundtrip={'OK' if ok else f'DIFF({rwhy})'}")

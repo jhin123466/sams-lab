@@ -1,0 +1,177 @@
+"""dft_truth.py — 统一真 DFT (B3LYP/def2-SVP) 真值查表层。
+
+核心口径边界：
+  - 所有已有 DFT 实算数据（821 DFT 库 + 19 个裸核基准 + 269 文献库真 DFT 缓存）
+    按 Canonical SMILES 统一索引；
+  - 任何路线（快速设计 / 步进设计 / 完整探索 / 自定义验算）只要命中真 DFT 库，
+    一律直接使用真 DFT 的 HOMO 与偶极矩，打标 `metric_source = "dft_B3LYP_def2SVP"`
+    且关闭代理模型 OOD 警报；
+  - 只有未命中真 DFT 库的新生成/未算分子，才采用代理模型预测并显式打标
+    `metric_source = "surrogate_pred"`。
+"""
+from __future__ import annotations
+
+import csv
+import json
+import math
+from pathlib import Path
+from typing import Optional
+
+from rdkit import Chem
+
+HERE = Path(__file__).resolve().parent
+DFT_821_CSV = HERE / "data" / "tm_pass_821.csv"
+CORE_DFT_JSON = HERE / "data" / "core_dft_benchmarks.json"
+REF_269_DFT_JSON = HERE / "data" / "ref_kb_dft_269.json"
+
+_CACHE_KEY: tuple[float, float, float] | None = None
+_EXACT_MAP: dict[str, dict] = {}
+_NOSTEREO_MAP: dict[str, dict] = {}
+
+
+def _canon(smiles: str, isomeric: bool = True) -> str:
+    if not smiles:
+        return ""
+    mol = Chem.MolFromSmiles(smiles.strip())
+    if mol is None:
+        return ""
+    return Chem.MolToSmiles(mol, canonical=True, isomericSmiles=isomeric)
+
+
+def _finite(val) -> Optional[float]:
+    if val in (None, ""):
+        return None
+    try:
+        fv = float(val)
+    except (TypeError, ValueError):
+        return None
+    return fv if math.isfinite(fv) else None
+
+
+def _mtime(p: Path) -> float:
+    return p.stat().st_mtime if p.is_file() else -1.0
+
+
+def _register(exact: dict, nostereo: dict, smi: str, entry: dict) -> None:
+    c1 = _canon(smi, isomeric=True)
+    if not c1:
+        return
+    exact[c1] = entry
+    c0 = _canon(smi, isomeric=False)
+    if c0 and c0 not in nostereo:
+        nostereo[c0] = entry
+
+
+def _ensure_loaded() -> None:
+    global _CACHE_KEY, _EXACT_MAP, _NOSTEREO_MAP
+    key = (_mtime(DFT_821_CSV), _mtime(CORE_DFT_JSON), _mtime(REF_269_DFT_JSON))
+    if _CACHE_KEY == key:
+        return
+
+    exact: dict[str, dict] = {}
+    nostereo: dict[str, dict] = {}
+
+    # 1. 821 统一 B3LYP/def2-SVP DFT 库
+    if DFT_821_CSV.is_file():
+        with DFT_821_CSV.open(newline="", encoding="utf-8-sig") as fh:
+            for r in csv.DictReader(fh):
+                smi = (r.get("smiles") or "").strip()
+                homo = _finite(r.get("dft_homo_eV"))
+                dip = _finite(r.get("dft_dipole_D"))
+                if not smi or homo is None:
+                    continue
+                _register(exact, nostereo, smi, {
+                    "HOMO_eV": round(homo, 4),
+                    "dipole_D": round(dip, 4) if dip is not None else None,
+                    "LUMO_eV": _finite(r.get("dft_lumo_eV")),
+                    "dft_source": "821_dft_B3LYP_def2SVP",
+                })
+
+    # 2. 19 个裸核 B3LYP/def2-SVP 基准
+    if CORE_DFT_JSON.is_file():
+        try:
+            data = json.loads(CORE_DFT_JSON.read_text(encoding="utf-8"))
+            for c in data.get("cores") or []:
+                smi = (c.get("smiles") or "").strip()
+                homo = _finite(c.get("dft_homo_eV"))
+                dip = _finite(c.get("dft_dipole_D"))
+                if not smi or homo is None:
+                    continue
+                _register(exact, nostereo, smi, {
+                    "HOMO_eV": round(homo, 4),
+                    "dipole_D": round(dip, 4) if dip is not None else None,
+                    "LUMO_eV": _finite(c.get("dft_lumo_eV")),
+                    "dft_source": "core_dft_B3LYP_def2SVP",
+                })
+        except Exception:                             # noqa: BLE001
+            pass
+
+    # 3. 269 文献库 B3LYP/def2-SVP 真 DFT 缓存（含离线补算结果，热加载）
+    if REF_269_DFT_JSON.is_file():
+        try:
+            data = json.loads(REF_269_DFT_JSON.read_text(encoding="utf-8"))
+            entries = data.get("entries") if isinstance(data, dict) else {}
+            if isinstance(entries, dict):
+                for smi, rec in entries.items():
+                    if not isinstance(rec, dict) or rec.get("error"):
+                        continue
+                    homo = _finite(rec.get("dft_homo_eV") if rec.get("dft_homo_eV") is not None else rec.get("HOMO_eV"))
+                    dip = _finite(rec.get("dft_dipole_D") if rec.get("dft_dipole_D") is not None else rec.get("dipole_D"))
+                    if homo is None:
+                        continue
+                    _register(exact, nostereo, rec.get("smiles") or smi, {
+                        "HOMO_eV": round(homo, 4),
+                        "dipole_D": round(dip, 4) if dip is not None else None,
+                        "LUMO_eV": _finite(rec.get("dft_lumo_eV") if rec.get("dft_lumo_eV") is not None else rec.get("LUMO_eV")),
+                        "dft_source": "269_dft_B3LYP_def2SVP",
+                    })
+        except Exception:                             # noqa: BLE001
+            pass
+
+    _EXACT_MAP = exact
+    _NOSTEREO_MAP = nostereo
+    _CACHE_KEY = key
+
+
+def lookup(smiles: str) -> Optional[dict]:
+    """按 Canonical SMILES 查询 B3LYP/def2-SVP 真 DFT 指标，未命中返回 None。"""
+    _ensure_loaded()
+    c1 = _canon(smiles, isomeric=True)
+    if not c1:
+        return None
+    hit = _EXACT_MAP.get(c1)
+    if hit is not None:
+        return dict(hit)
+    c0 = _canon(smiles, isomeric=False)
+    hit = _NOSTEREO_MAP.get(c0)
+    return dict(hit) if hit is not None else None
+
+
+def apply_to_row(row: dict) -> bool:
+    """若该行分子命中真 DFT 库，覆写 HOMO/偶极并打标真 DFT；否则标记为代理模型预测。"""
+    smi = (row.get("smiles") or "").strip()
+    hit = lookup(smi) if smi else None
+    if hit is not None:
+        row["HOMO_eV"] = hit["HOMO_eV"]
+        row["HOMO_raw_eV"] = hit["HOMO_eV"]
+        if hit.get("dipole_D") is not None:
+            row["dipole_xtb_D"] = hit["dipole_D"]
+            row["dipole_D"] = hit["dipole_D"]
+        row["metric_source"] = "dft_B3LYP_def2SVP"
+        row["dft_source"] = hit["dft_source"]
+        row["homo_ood"] = False
+        row["homo_ood_reason"] = ""
+        return True
+    row.setdefault("metric_source", "surrogate_pred")
+    row.setdefault("dft_source", "")
+    return False
+
+
+def stats() -> dict:
+    """返回当前真 DFT 真值表覆盖统计。"""
+    _ensure_loaded()
+    by_src: dict[str, int] = {}
+    for v in _EXACT_MAP.values():
+        s = v.get("dft_source") or "unknown"
+        by_src[s] = by_src.get(s, 0) + 1
+    return {"total_unique": len(_EXACT_MAP), "by_source": by_src}

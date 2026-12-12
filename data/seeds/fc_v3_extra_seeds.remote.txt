@@ -1,0 +1,8 @@
+O=P(O)(O)CCCCn1c2cc(Cl)ccc2c2cc3oc4ccccc4c3cc21
+O=P(O)(O)CCCn1c2cc(Cl)ccc2c2cc3oc4ccccc4c3cc21
+O=P(O)(O)CCCCCn1c2cc(Cl)ccc2c2cc3oc4ccccc4c3cc21
+O=P(O)(O)CCCCn1c2ccccc2c2cc3oc4ccccc4c3cc21
+O=P(O)(O)CCCCn1c2ccc(F)cc2c2cc3oc4ccccc4c3cc21
+O=P(O)(O)CCCCn1c2cc(C)ccc2c2cc3oc4ccccc4c3cc21
+O=P(O)(O)CCCCn1c2cc(Br)ccc2c2cc3oc4ccccc4c3cc21
+O=P(O)(O)CCCCn1c2cc(OC)ccc2c2cc3oc4ccccc4c3cc21

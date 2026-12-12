@@ -1,0 +1,959 @@
+import React, { useEffect, useRef, useState } from 'react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import {
+  Atom,
+  Brain,
+  ChevronDown,
+  ChevronRight,
+  Compass,
+  FlaskConical,
+  History,
+  Layers,
+  Loader2,
+  Plus,
+  Send,
+  SlidersHorizontal,
+  Sparkles,
+  Square,
+  Star,
+  Zap,
+} from 'lucide-react'
+import {
+  fetchCoreBenchmarks,
+  fetchModels,
+  streamChat,
+  updateSessionShortlist,
+} from './api'
+import { CorePickerGrid } from './components/CorePickerGrid'
+import { GlassDrawer, type DrawerTab } from './components/GlassDrawer'
+import { MoleculeCard } from './components/MoleculeCard'
+import { RetroCard } from './components/RetroCard'
+import type {
+  ChatMessage,
+  ConversationThread,
+  CoreBenchmark,
+  DesignBrief,
+  ModelProfile,
+  MoleculeItem,
+  SubstitutionMode,
+  SynthItem,
+  ToolEvent,
+} from './types'
+
+const DEFAULT_BRIEF: DesignBrief = {
+  perovskite_vbm: -5.65,
+  dipole_min: 2.0,
+  dipole_max: 4.0,
+  logp_min: 2.0,
+  logp_max: 4.5,
+  anchor: 'phosphonic',
+  sa_max: 2.5,
+}
+
+const TOOL_LABELS: Record<string, string> = {
+  list_core_benchmarks: '加载 19 核真 DFT 基准性质表',
+  quick_design: '检索 269 文献库与 821 真 DFT 库',
+  explore_sams: '执行多核批量探索与物理打分',
+  stepwise_design: '按选定母核生成并计算候选分子',
+  score_smiles: '计算指定 SMILES 物理指标',
+  check_synthesizability: '显式图拓扑与合成可行性审查',
+  search_ref_kb: '查询 269 只读文献库',
+}
+
+const ReasoningBlock: React.FC<{ text: string; streaming: boolean }> = ({ text, streaming }) => {
+  const [open, setOpen] = useState(streaming)
+  useEffect(() => {
+    if (streaming) setOpen(true)
+  }, [streaming])
+
+  if (!text.trim()) return null
+  return (
+    <div className="mb-2.5 rounded-xl border border-[#E4E9F0] bg-[#F7F9FB]/90 overflow-hidden">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        className="w-full px-3 py-1.5 flex items-center gap-2 text-[11px] font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
+      >
+        <Brain className="w-3.5 h-3.5 text-[#0B57D0]" />
+        <span>{streaming ? '正在推理思考…' : '已折叠推理过程'}</span>
+        <span className="ml-auto">
+          {open ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+        </span>
+      </button>
+      {open && (
+        <div className="px-3 pb-2.5 pt-1 text-[12px] text-slate-500 leading-relaxed whitespace-pre-wrap border-t border-slate-200/70 font-mono max-h-56 overflow-y-auto">
+          {text}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default function App() {
+  const [brief, setBrief] = useState<DesignBrief>(() => {
+    try {
+      const saved = localStorage.getItem('sams_brief_v2')
+      return saved ? { ...DEFAULT_BRIEF, ...JSON.parse(saved) } : DEFAULT_BRIEF
+    } catch {
+      return DEFAULT_BRIEF
+    }
+  })
+  const [profiles, setProfiles] = useState<ModelProfile[]>(() => {
+    try {
+      const saved = localStorage.getItem('sams_model_profiles_v1')
+      if (saved) {
+        const parsed = JSON.parse(saved)
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed
+      }
+    } catch {
+      // ignore
+    }
+    return [
+      {
+        id: 'deepseek-v4.1-flash:1017',
+        label: 'DeepSeek V4.1 Flash (1017)',
+        model: 'deepseek-v4.1-flash:1017',
+        provider: 'ollama',
+        base_url: 'https://ollama.com',
+        api_key: '',
+        temperature: 0.25,
+        builtin: true,
+      },
+    ]
+  })
+  const [activeProfileId, setActiveProfileId] = useState<string>(
+    () => localStorage.getItem('sams_active_profile_v1') || 'deepseek-v4.1-flash:1017',
+  )
+
+  const [threads, setThreads] = useState<ConversationThread[]>(() => {
+    try {
+      const s = localStorage.getItem('sams_threads_v1')
+      return s ? JSON.parse(s) : []
+    } catch {
+      return []
+    }
+  })
+  const [activeThreadId, setActiveThreadId] = useState<string>(
+    () => localStorage.getItem('sams_active_thread_v1') || `th_${Date.now().toString(36)}`,
+  )
+  const [cores, setCores] = useState<CoreBenchmark[]>([])
+  const [shortlist, setShortlist] = useState<MoleculeItem[]>(() => {
+    try {
+      const s = localStorage.getItem('sams_shortlist_v1')
+      return s ? JSON.parse(s) : []
+    } catch {
+      return []
+    }
+  })
+  const [sessionId, setSessionId] = useState<string | null>(() => localStorage.getItem('sams_session_id_v1'))
+  const [messages, setMessages] = useState<ChatMessage[]>(() => {
+    try {
+      const s = localStorage.getItem('sams_messages_v1')
+      return s ? JSON.parse(s) : []
+    } catch {
+      return []
+    }
+  })
+  const [input, setInput] = useState('')
+  const [isStreaming, setIsStreaming] = useState(false)
+
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [drawerTab, setDrawerTab] = useState<DrawerTab>('cores')
+
+  const abortRef = useRef<AbortController | null>(null)
+  const bottomRef = useRef<HTMLDivElement | null>(null)
+  const inputRef = useRef<HTMLTextAreaElement | null>(null)
+
+  const scrollToLatestTurn = () => {
+    requestAnimationFrame(() => {
+      bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+    })
+  }
+
+  useEffect(() => {
+    fetchModels().then((ms) => {
+      if (!ms.length) return
+      setProfiles((prev) => {
+        const byId = new Map(prev.map((p) => [p.id, p]))
+        const merged: ModelProfile[] = ms.map((m) => {
+          const old = byId.get(m.id)
+          if (old) return { ...old, configured: m.configured, builtin: true }
+          return {
+            id: m.id,
+            label: m.label,
+            model: m.id,
+            provider: m.provider === 'ollama' ? 'ollama' : 'openai',
+            base_url: m.base_url,
+            api_key: '',
+            temperature: 0.25,
+            builtin: true,
+            configured: m.configured,
+          }
+        })
+        for (const p of prev) {
+          if (!p.builtin) merged.push(p)
+        }
+        return merged
+      })
+    })
+    fetchCoreBenchmarks().then(setCores)
+  }, [])
+
+  useEffect(() => {
+    localStorage.setItem('sams_brief_v2', JSON.stringify(brief))
+  }, [brief])
+
+  useEffect(() => {
+    localStorage.setItem('sams_model_profiles_v1', JSON.stringify(profiles))
+  }, [profiles])
+
+  useEffect(() => {
+    localStorage.setItem('sams_active_profile_v1', activeProfileId)
+  }, [activeProfileId])
+
+  useEffect(() => {
+    localStorage.setItem('sams_shortlist_v1', JSON.stringify(shortlist))
+  }, [shortlist])
+
+  useEffect(() => {
+    if (sessionId) localStorage.setItem('sams_session_id_v1', sessionId)
+    else localStorage.removeItem('sams_session_id_v1')
+  }, [sessionId])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('sams_messages_v1', JSON.stringify(messages.slice(-40)))
+      localStorage.setItem('sams_active_thread_v1', activeThreadId)
+      if (messages.length > 0) {
+        const firstUser = messages.find((m) => m.role === 'user')?.content || '新设计对话'
+        const title = firstUser.replace(/[`#*_]/g, '').trim().slice(0, 34)
+        setThreads((prev) => {
+          const rest = prev.filter((t) => t.id !== activeThreadId)
+          const cur: ConversationThread = {
+            id: activeThreadId,
+            title,
+            updatedAt: Date.now(),
+            messages: messages.slice(-40),
+            sessionId,
+            shortlist,
+          }
+          const next = [cur, ...rest].slice(0, 20)
+          try {
+            localStorage.setItem('sams_threads_v1', JSON.stringify(next))
+          } catch {
+            // ignore quota
+          }
+          return next
+        })
+      }
+    } catch {
+      // ignore quota
+    }
+  }, [messages, shortlist, sessionId, activeThreadId])
+
+  const activeProfile = profiles.find((p) => p.id === activeProfileId) || profiles[0]
+
+  const handleUpdateProfile = (updated: ModelProfile) => {
+    setProfiles((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
+  }
+
+  const handleAddProfile = (np: ModelProfile) => {
+    setProfiles((prev) => [...prev, np])
+    setActiveProfileId(np.id)
+  }
+
+  const handleDeleteProfile = (id: string) => {
+    setProfiles((prev) => {
+      const next = prev.filter((p) => p.id !== id)
+      if (activeProfileId === id && next.length > 0) setActiveProfileId(next[0].id)
+      return next
+    })
+  }
+
+  const pinnedSet = new Set(shortlist.map((s) => s.smiles))
+
+  const handleTogglePin = async (item: MoleculeItem) => {
+    const exists = pinnedSet.has(item.smiles)
+    const next = exists
+      ? shortlist.filter((x) => x.smiles !== item.smiles)
+      : [...shortlist, item]
+    setShortlist(next)
+    if (sessionId) {
+      try {
+        await updateSessionShortlist(
+          sessionId,
+          exists ? { reject_smiles: [item.smiles] } : { pin_smiles: [item.smiles] },
+        )
+      } catch {
+        // local shortlist still preserved
+      }
+    }
+  }
+
+  const handleRemoveShortlist = async (smiles: string) => {
+    setShortlist((prev) => prev.filter((x) => x.smiles !== smiles))
+    if (sessionId) {
+      try {
+        await updateSessionShortlist(sessionId, { reject_smiles: [smiles] })
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  const sendMessage = async (textOverride?: string) => {
+    const text = (textOverride ?? input).trim()
+    if (!text || isStreaming) return
+
+    const userMsg: ChatMessage = {
+      id: `u_${Date.now()}`,
+      role: 'user',
+      content: text,
+      createdAt: Date.now(),
+    }
+    const assistantId = `a_${Date.now() + 1}`
+    const assistantMsg: ChatMessage = {
+      id: assistantId,
+      role: 'assistant',
+      content: '',
+      reasoning: '',
+      tools: [],
+      createdAt: Date.now() + 1,
+    }
+
+    const historyPayload = [...messages, userMsg].map((m) => ({ role: m.role, content: m.content }))
+    setMessages((prev) => [...prev, userMsg, assistantMsg])
+    if (!textOverride) setInput('')
+    setIsStreaming(true)
+    scrollToLatestTurn()
+
+    const ctrl = new AbortController()
+    abortRef.current = ctrl
+
+    const updateAssistant = (fn: (m: ChatMessage) => ChatMessage) => {
+      setMessages((prev) => prev.map((m) => (m.id === assistantId ? fn(m) : m)))
+    }
+
+    try {
+      await streamChat(
+        {
+          messages: historyPayload,
+          model: activeProfile?.model || 'deepseek-v4.1-flash:1017',
+          provider: activeProfile?.provider || 'openai',
+          baseUrl: activeProfile?.base_url || '',
+          apiKey: activeProfile?.api_key || '',
+          temperature: activeProfile?.temperature ?? 0.25,
+          brief,
+          sessionId,
+        },
+        {
+          onReasoning: (delta) => {
+            updateAssistant((m) => ({ ...m, reasoning: (m.reasoning || '') + delta }))
+          },
+          onContent: (delta) => {
+            updateAssistant((m) => ({ ...m, content: m.content + delta }))
+          },
+          onToolStart: (name, args) => {
+            const ev: ToolEvent = {
+              id: `t_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              name,
+              args,
+              status: 'running',
+            }
+            updateAssistant((m) => ({ ...m, tools: [...(m.tools || []), ev] }))
+          },
+          onToolResult: (name, data) => {
+            if (typeof data.session_id === 'string' && data.session_id) {
+              setSessionId(data.session_id)
+            }
+            if (Array.isArray(data.shortlist) && data.shortlist.length > 0) {
+              setShortlist(data.shortlist as MoleculeItem[])
+            }
+            if (name === 'list_core_benchmarks' && Array.isArray(data.cores)) {
+              setCores(data.cores as CoreBenchmark[])
+            }
+            updateAssistant((m) => {
+              const tools = [...(m.tools || [])]
+              const idx = [...tools].reverse().findIndex((t) => t.name === name && t.status === 'running')
+              if (idx !== -1) {
+                const realIdx = tools.length - 1 - idx
+                tools[realIdx] = {
+                  ...tools[realIdx],
+                  status: data.error ? 'error' : 'done',
+                  data,
+                }
+              }
+              return { ...m, tools }
+            })
+          },
+          onDone: (sid) => {
+            if (sid) setSessionId(sid)
+          },
+          onError: (errMsg) => {
+            updateAssistant((m) => ({
+              ...m,
+              content: m.content
+                ? `${m.content}\n\n> ⚠️ ${errMsg}`
+                : `> ⚠️ ${errMsg}`,
+            }))
+          },
+        },
+        ctrl.signal,
+      )
+    } catch (err) {
+      if ((err as Error).name !== 'AbortError') {
+        updateAssistant((m) => ({ ...m, content: `${m.content}\n\n> ⚠️ 请求中断：${(err as Error).message}` }))
+      }
+    } finally {
+      setIsStreaming(false)
+      abortRef.current = null
+    }
+  }
+
+  const handleStop = () => {
+    abortRef.current?.abort()
+    setIsStreaming(false)
+  }
+
+  const handleLaunchCore = (core: string, chainCarbons: number, mode: SubstitutionMode) => {
+    setDrawerOpen(false)
+    const modeCn = mode === 'symmetric' ? '对称双取代' : mode === 'mono' ? '单取代' : '非对称双取代'
+    const anchorCn = brief.anchor === 'carboxylic' ? '羧酸' : '膦酸'
+    sendMessage(
+      `步进协同设计：选定母核 \`${core}\`，烷基链长 ${chainCarbons}C，${anchorCn}锚定，取代模式 ${mode}（${modeCn}），请基于当前 DesignBrief（VBM ${brief.perovskite_vbm} eV）生成 10 个候选并展示最优 4 个。`,
+    )
+  }
+
+  const handleCheckRetroDirect = (smilesList: string[]) => {
+    setDrawerOpen(false)
+    const picked = smilesList.slice(0, 4)
+    if (picked.length === 0) return
+    const smiTxt = picked.map((s) => `\`${s}\``).join('、')
+    sendMessage(
+      `请对 ${smiTxt} 调用 check_synthesizability，结合 SA、结构风险标与显式分子图拓扑给出简洁的合成可行性分级和 2–4 步关键偶联路线推断。`,
+    )
+  }
+
+  const handleNewChat = () => {
+    abortRef.current?.abort()
+    setIsStreaming(false)
+    setActiveThreadId(`th_${Date.now().toString(36)}`)
+    setMessages([])
+    setSessionId(null)
+    setShortlist([])
+    setDrawerOpen(false)
+  }
+
+  const handleSelectThread = (id: string) => {
+    const th = threads.find((t) => t.id === id)
+    if (!th) return
+    abortRef.current?.abort()
+    setIsStreaming(false)
+    setActiveThreadId(th.id)
+    setMessages(th.messages || [])
+    setSessionId(th.sessionId || null)
+    setShortlist(th.shortlist || [])
+    setDrawerOpen(false)
+  }
+
+  const handleDeleteThread = (id: string) => {
+    setThreads((prev) => {
+      const next = prev.filter((t) => t.id !== id)
+      try {
+        localStorage.setItem('sams_threads_v1', JSON.stringify(next))
+      } catch {
+        // ignore
+      }
+      return next
+    })
+    if (id === activeThreadId) {
+      setActiveThreadId(`th_${Date.now().toString(36)}`)
+      setMessages([])
+      setSessionId(null)
+      setShortlist([])
+    }
+  }
+
+  const handleRefineMolecule = (item: MoleculeItem) => {
+    const homoStr = item.HOMO_eV !== null ? `HOMO ${item.HOMO_eV.toFixed(2)} eV` : ''
+    const dipStr = item.dipole_D !== null ? `偶极 ${item.dipole_D.toFixed(2)} D` : ''
+    const meta = [item.core, homoStr, dipStr].filter(Boolean).join('，')
+    setInput(`基于候选分子 \`${item.smiles}\`（${meta}）：请帮我微调取代基或位点以 `)
+    setDrawerOpen(false)
+    requestAnimationFrame(() => {
+      inputRef.current?.focus()
+    })
+  }
+
+  const renderToolArtifact = (t: ToolEvent) => {
+    if (!t.data) return null
+    const d = t.data
+
+    if (t.name === 'list_core_benchmarks' && Array.isArray(d.cores)) {
+      return (
+        <div className="my-2.5 rounded-2xl bg-white border border-[#E4E9F0] p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <div className="text-xs font-semibold text-slate-800 mb-2.5 flex items-center justify-between">
+            <span>{cores.length || 14} 个母核基准参考（点击选核直接生成）</span>
+            <span className="font-mono text-[11px] text-slate-400">B3LYP/def2-SVP</span>
+          </div>
+          <CorePickerGrid cores={d.cores as CoreBenchmark[]} onLaunchCore={handleLaunchCore} />
+        </div>
+      )
+    }
+
+    if (t.name === 'quick_design') {
+      const lit = (d.literature_matches as MoleculeItem[]) || []
+      const dft = (d.dft_library_matches as MoleculeItem[]) || []
+      return (
+        <div className="my-2.5 space-y-3">
+          {lit.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                269 只读文献库匹配（统一自算口径 · 原文献杂口径 HOMO 已隐藏）
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {lit.map((item) => (
+                  <MoleculeCard
+                    key={item.smiles}
+                    item={item}
+                    vbm={brief.perovskite_vbm}
+                    isPinned={pinnedSet.has(item.smiles)}
+                    onTogglePin={handleTogglePin}
+                    onCheckRetro={(s) => handleCheckRetroDirect([s])}
+                    onRefine={handleRefineMolecule}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+          {dft.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                821 B3LYP/def2-SVP DFT 库匹配
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {dft.map((item) => (
+                  <MoleculeCard
+                    key={item.smiles}
+                    item={item}
+                    vbm={brief.perovskite_vbm}
+                    isPinned={pinnedSet.has(item.smiles)}
+                    onTogglePin={handleTogglePin}
+                    onCheckRetro={(s) => handleCheckRetroDirect([s])}
+                    onRefine={handleRefineMolecule}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )
+    }
+
+    if ((t.name === 'stepwise_design' || t.name === 'explore_sams') && Array.isArray(d.top_molecules)) {
+      const mols = d.top_molecules as MoleculeItem[]
+      return (
+        <div className="my-2.5 space-y-2">
+          {t.name === 'stepwise_design' && Boolean(d.round) && (
+            <div className="flex items-center justify-between text-[11px] text-slate-500 font-mono">
+              <span>
+                步进第 {String(d.round)} 轮 · 评估 {String(d.evaluated_count || mols.length)} 个新候选
+              </span>
+              {typeof d.session_id === 'string' && <span>会话 {d.session_id}</span>}
+            </div>
+          )}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {mols.map((item) => (
+              <MoleculeCard
+                key={item.smiles}
+                item={item}
+                vbm={brief.perovskite_vbm}
+                isPinned={pinnedSet.has(item.smiles)}
+                onTogglePin={handleTogglePin}
+                onCheckRetro={(s) => handleCheckRetroDirect([s])}
+                onRefine={handleRefineMolecule}
+              />
+            ))}
+          </div>
+        </div>
+      )
+    }
+
+    if (t.name === 'score_smiles' && Array.isArray(d.scored)) {
+      const mols = (d.scored as MoleculeItem[]).filter((x) => !(x as unknown as { error?: string }).error)
+      return (
+        <div className="my-2.5 grid grid-cols-1 md:grid-cols-2 gap-3">
+          {mols.map((item, idx) => (
+            <MoleculeCard
+              key={item.smiles}
+              item={{ ...item, rank: idx + 1 }}
+              vbm={brief.perovskite_vbm}
+              isPinned={pinnedSet.has(item.smiles)}
+              onTogglePin={handleTogglePin}
+              onCheckRetro={(s) => handleCheckRetroDirect([s])}
+              onRefine={handleRefineMolecule}
+            />
+          ))}
+        </div>
+      )
+    }
+
+    if (t.name === 'check_synthesizability' && Array.isArray(d.items)) {
+      return (
+        <div className="my-2.5">
+          <RetroCard items={d.items as SynthItem[]} />
+        </div>
+      )
+    }
+
+    return null
+  }
+
+  return (
+    <div className="h-screen w-screen flex flex-col bg-[#F7F9FB] text-[#0F172A] overflow-hidden">
+      {/* Top Instrument Bar */}
+      <header className="h-14 shrink-0 bg-white/90 backdrop-blur-md border-b border-[#E4E9F0] px-4 sm:px-6 flex items-center justify-between gap-3 z-20">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-8 h-8 rounded-lg bg-[#0B57D0] text-white flex items-center justify-center shadow-xs shrink-0">
+            <Atom className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="font-semibold text-sm tracking-tight text-slate-900">SAMs Lab</span>
+              <span className="hidden sm:inline-block text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">
+                B3LYP/def2-SVP · GFN2-xTB
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Center live DesignBrief readout pill */}
+        <button
+          onClick={() => {
+            setDrawerTab('settings')
+            setDrawerOpen(true)
+          }}
+          className="hidden lg:flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-[#F7F9FB] hover:bg-slate-100 border border-[#E4E9F0] text-[11px] font-mono text-slate-600 transition-colors cursor-pointer"
+          title="点击调整设计任务书"
+        >
+          <span>
+            VBM <strong className="text-slate-900">{brief.perovskite_vbm.toFixed(2)}</strong> eV
+          </span>
+          <span className="text-slate-300">|</span>
+          <span>
+            μ <strong className="text-slate-900">{brief.dipole_min}–{brief.dipole_max}</strong> D
+          </span>
+          <span className="text-slate-300">|</span>
+          <span>
+            logP <strong className="text-slate-900">{brief.logp_min}–{brief.logp_max}</strong>
+          </span>
+          <span className="text-slate-300">|</span>
+          <span>
+            SA ≤ <strong className="text-slate-900">{brief.sa_max}</strong>
+          </span>
+        </button>
+
+        {/* Right controls */}
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          <select
+            value={activeProfile?.id || ''}
+            onChange={(e) => {
+              if (e.target.value === '__ADD_CUSTOM__') {
+                setDrawerTab('settings')
+                setDrawerOpen(true)
+                return
+              }
+              setActiveProfileId(e.target.value)
+            }}
+            className="hidden sm:block text-xs font-medium bg-[#F7F9FB] border border-[#E4E9F0] rounded-lg px-2.5 py-1.5 text-slate-700 hover:border-slate-300 cursor-pointer max-w-[210px] truncate"
+            title="切换推理大模型或自定义配置"
+          >
+            {profiles.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+            <option value="__ADD_CUSTOM__">＋ 自定义 / 管理模型…</option>
+          </select>
+
+          <button
+            onClick={handleNewChat}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-transparent hover:border-slate-200 transition-colors cursor-pointer"
+            title="新建对话"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">新对话</span>
+          </button>
+
+          <button
+            onClick={() => {
+              setDrawerTab('history')
+              setDrawerOpen(true)
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white border border-[#E4E9F0] text-slate-700 hover:border-[#0B57D0]/50 hover:text-[#0B57D0] transition-colors cursor-pointer"
+            title="历史对话"
+          >
+            <History className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">历史</span>
+          </button>
+
+          <button
+            onClick={() => {
+              setDrawerTab('cores')
+              setDrawerOpen(true)
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white border border-[#E4E9F0] text-slate-700 hover:border-[#0B57D0]/50 hover:text-[#0B57D0] transition-colors cursor-pointer"
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">{cores.length || 19} 核</span>
+          </button>
+
+          <button
+            onClick={() => {
+              setDrawerTab('shortlist')
+              setDrawerOpen(true)
+            }}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white border border-[#E4E9F0] text-slate-700 hover:border-[#0B57D0]/50 hover:text-[#0B57D0] transition-colors cursor-pointer"
+          >
+            <Star className={`w-3.5 h-3.5 ${shortlist.length > 0 ? 'text-[#0B57D0] fill-[#0B57D0]' : ''}`} />
+            <span className="hidden sm:inline">Shortlist</span>
+            {shortlist.length > 0 && (
+              <span className="font-mono text-[10px] px-1.5 rounded-full bg-[#0B57D0] text-white">
+                {shortlist.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={() => {
+              setDrawerTab('settings')
+              setDrawerOpen(true)
+            }}
+            className="p-1.5 rounded-lg bg-white border border-[#E4E9F0] text-slate-600 hover:text-slate-900 hover:border-slate-300 cursor-pointer"
+            title="任务书与模型设置"
+          >
+            <SlidersHorizontal className="w-4 h-4" />
+          </button>
+        </div>
+      </header>
+
+      {/* Main Chat Canvas */}
+      <main className="flex-1 overflow-y-auto px-4 sm:px-6">
+        <div className="max-w-4xl mx-auto py-6 sm:py-8">
+          {messages.length === 0 ? (
+            /* Clean Precision Hero & 3 Explicit Design Routes */
+            <div className="pt-8 sm:pt-14 pb-8 space-y-8">
+              <div className="space-y-3 max-w-2xl">
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0B57D0]/[0.07] text-[#0B57D0] text-[11px] font-medium">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  钙钛矿自组装单分子层 · 物理指标驱动发现
+                </div>
+                <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+                  输入目标钙钛矿 VBM，开始定向分子设计
+                </h1>
+              </div>
+
+              {/* 3 Explicit Route Cards */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                <button
+                  onClick={() =>
+                    sendMessage(
+                      `走【快速设计】路线：按当前任务书（VBM ${brief.perovskite_vbm} eV，偶极 ${brief.dipole_min}–${brief.dipole_max} D，logP ${brief.logp_min}–${brief.logp_max}），检索 269 文献库与 821 DFT 库最匹配分子并给出微调建议。`,
+                    )
+                  }
+                  className="text-left group rounded-2xl bg-white border border-[#E4E9F0] hover:border-[#0B57D0]/50 hover:shadow-[0_6px_20px_rgba(11,87,208,0.06)] p-4 space-y-2.5 transition-all cursor-pointer"
+                >
+                  <div className="w-9 h-9 rounded-xl bg-[#E6F7F5] text-[#0F766E] flex items-center justify-center">
+                    <Zap className="w-4 h-4" />
+                  </div>
+                  <div className="font-semibold text-sm text-slate-900 group-hover:text-[#0B57D0] transition-colors">
+                    ① 快速设计
+                  </div>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    秒查 269 文献库与 821 真 DFT 库（统一 B3LYP/def2-SVP 真值优先），直接选用或微调取代基。
+                  </p>
+                </button>
+
+                <button
+                  onClick={() =>
+                    sendMessage(
+                      `走【完整流程设计】路线：按当前任务书（VBM ${brief.perovskite_vbm} eV，偶极 ${brief.dipole_min}–${brief.dipole_max} D，logP ${brief.logp_min}–${brief.logp_max}），在多核空间探索一轮，呈现最优 4 个候选分子并分析结构-性质亮点。`,
+                    )
+                  }
+                  className="text-left group rounded-2xl bg-white border border-[#E4E9F0] hover:border-[#0B57D0]/50 hover:shadow-[0_6px_20px_rgba(11,87,208,0.06)] p-4 space-y-2.5 transition-all cursor-pointer"
+                >
+                  <div className="w-9 h-9 rounded-xl bg-[#0B57D0]/[0.08] text-[#0B57D0] flex items-center justify-center">
+                    <Compass className="w-4 h-4" />
+                  </div>
+                  <div className="font-semibold text-sm text-slate-900 group-hover:text-[#0B57D0] transition-colors">
+                    ② 完整探索
+                  </div>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    在 19 类母核 + 共轭片段空间自动批量寻优（新生成走代理预测并标明口径），直出 Top 候选卡片。
+                  </p>
+                </button>
+
+                <button
+                  onClick={() =>
+                    sendMessage(
+                      `我想走【步进协同设计】路线，请先展示全部母核的基准性质表，由我来选母核、烷基链长和取代模式。`,
+                    )
+                  }
+                  className="text-left group rounded-2xl bg-white border border-[#E4E9F0] hover:border-[#0B57D0]/50 hover:shadow-[0_6px_20px_rgba(11,87,208,0.06)] p-4 space-y-2.5 transition-all cursor-pointer"
+                >
+                  <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center">
+                    <Layers className="w-4 h-4" />
+                  </div>
+                  <div className="font-semibold text-sm text-slate-900 group-hover:text-[#0B57D0] transition-colors">
+                    ③ 步进协同设计
+                  </div>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    先看 19 核真 DFT 基准表自主选核、链长与取代模式，再每步出 10 个候选迭代沉淀 Shortlist。
+                  </p>
+                </button>
+              </div>
+            </div>
+          ) : (
+            /* Chat Stream */
+            <div className="space-y-6 pb-8">
+              {messages.map((m, idx) => {
+                const isLastAssistant = m.role === 'assistant' && idx === messages.length - 1
+                if (m.role === 'user') {
+                  return (
+                    <div key={m.id} className="flex justify-end">
+                      <div className="max-w-[82%] rounded-2xl rounded-tr-sm bg-[#0F172A] text-white px-4 py-2.5 text-sm leading-relaxed shadow-xs">
+                        {m.content}
+                      </div>
+                    </div>
+                  )
+                }
+
+                return (
+                  <div key={m.id} className="flex items-start gap-3">
+                    <div className="w-7 h-7 rounded-lg bg-[#0B57D0]/10 text-[#0B57D0] flex items-center justify-center shrink-0 mt-0.5">
+                      <Atom className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-2">
+                      {m.reasoning && (
+                        <ReasoningBlock text={m.reasoning} streaming={isLastAssistant && isStreaming && !m.content} />
+                      )}
+
+                      {/* Tool execution pills + rich inline artifacts */}
+                      {m.tools && m.tools.length > 0 && (
+                        <div className="space-y-2">
+                          {m.tools.map((t) => (
+                            <div key={t.id}>
+                              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white border border-[#E4E9F0] text-[11px] text-slate-600 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                                {t.status === 'running' ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#0B57D0]" />
+                                ) : (
+                                  <FlaskConical className="w-3.5 h-3.5 text-[#0F766E]" />
+                                )}
+                                <span>{TOOL_LABELS[t.name] || t.name}</span>
+                                <span className="font-mono text-[10px] text-slate-400">
+                                  {t.status === 'running' ? '运行中…' : t.status === 'error' ? '异常' : '完成'}
+                                </span>
+                              </div>
+                              {t.status === 'done' && renderToolArtifact(t)}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Assistant Markdown Analysis */}
+                      {m.content && (
+                        <div className="lab-prose text-[14px] text-slate-800 bg-white rounded-2xl rounded-tl-sm border border-[#E4E9F0] px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                          <ReactMarkdown remarkPlugins={[remarkGfm]}>{m.content}</ReactMarkdown>
+                        </div>
+                      )}
+
+                      {isLastAssistant && isStreaming && !m.content && !m.reasoning && (!m.tools || m.tools.length === 0) && (
+                        <div className="inline-flex items-center gap-2 text-xs text-slate-400 py-1">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          正在连接模型…
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+              <div ref={bottomRef} />
+            </div>
+          )}
+        </div>
+      </main>
+
+      {/* Bottom Composer */}
+      <footer className="shrink-0 bg-white/90 backdrop-blur-md border-t border-[#E4E9F0] px-4 sm:px-6 py-3">
+        <div className="max-w-4xl mx-auto">
+          <div className="rounded-2xl bg-[#F7F9FB] border border-[#DCE3EC] focus-within:border-[#0B57D0] focus-within:bg-white focus-within:ring-2 focus-within:ring-[#0B57D0]/12 transition-all p-2 flex items-end gap-2">
+            <textarea
+              ref={inputRef}
+              rows={1}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault()
+                  sendMessage()
+                }
+              }}
+              placeholder="描述你的钙钛矿体系、贴入 SMILES 验算，或说明想换的母核与取代基…（Enter 发送，Shift+Enter 换行）"
+              className="flex-1 resize-none bg-transparent px-2.5 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none max-h-36"
+            />
+            {isStreaming ? (
+              <button
+                onClick={handleStop}
+                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium cursor-pointer shrink-0"
+              >
+                <Square className="w-3.5 h-3.5 fill-white" />
+                停止
+              </button>
+            ) : (
+              <button
+                onClick={() => sendMessage()}
+                disabled={!input.trim()}
+                className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-[#0B57D0] hover:bg-[#0947AD] disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-medium transition-colors cursor-pointer shrink-0"
+              >
+                <Send className="w-3.5 h-3.5" />
+                发送
+              </button>
+            )}
+          </div>
+          <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400 px-1">
+            <span>
+              {sessionId ? `步进会话已绑定：${sessionId}（自动跨轮去重）` : '锚定硬约束：膦酸 / 羧酸 · 全母核远端优先'}
+            </span>
+            <span className="font-mono">SAMs Lab · 物理指标视图</span>
+          </div>
+        </div>
+      </footer>
+
+      {/* Glassmorphic Right Drawer */}
+      <GlassDrawer
+        open={drawerOpen}
+        tab={drawerTab}
+        onTabChange={setDrawerTab}
+        onClose={() => setDrawerOpen(false)}
+        cores={cores}
+        shortlist={shortlist}
+        brief={brief}
+        onBriefChange={setBrief}
+        profiles={profiles}
+        activeProfileId={activeProfile?.id || ''}
+        onSelectProfile={setActiveProfileId}
+        onUpdateProfile={handleUpdateProfile}
+        onAddProfile={handleAddProfile}
+        onDeleteProfile={handleDeleteProfile}
+        onLaunchCore={handleLaunchCore}
+        onRemoveShortlist={handleRemoveShortlist}
+        onBatchRetro={handleCheckRetroDirect}
+        threads={threads}
+        activeThreadId={activeThreadId}
+        onSelectThread={handleSelectThread}
+        onDeleteThread={handleDeleteThread}
+        onNewThread={handleNewChat}
+      />
+    </div>
+  )
+}

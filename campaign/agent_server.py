@@ -1,0 +1,958 @@
+"""agent_server.py — SAMs Discovery OpenAPI 工具服务器（v2，落地 ADR-0001～0008）。
+
+核心契约：
+  - 三条设计路线（quick_design / explore_sams / stepwise_design）统一接收 DesignBrief；
+  - 单一计算口径：perovskite_vbm 非对称对齐 + GFN2-xTB 唯一几何与有符号轴向偶极 μ∥ + logP 双边窗口；
+  - 物理指标视图：隐藏黑盒 fitness 小数、weakest、pool_size、cid 及原始杂口径文献 HOMO/LUMO；
+  - 步进协同设计维护持久化 DesignSession（跨轮去重 + 钦点 Shortlist + 否决记忆）与三档取代模式；
+  - 合成审查采用两层架构：初筛快速门槛（SA<=2.5）+ Shortlist 外部逆合成树搜索插件。
+"""
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+import math
+import os
+import sys
+import uuid
+from pathlib import Path
+from typing import Literal, Optional
+
+from fastapi import FastAPI, Header
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from rdkit import Chem
+from rdkit.Chem import Draw, rdDepictor
+
+HERE = Path(__file__).resolve().parent
+BOARDS_DIR = HERE / "boards"
+STATIC_MOLS = HERE / "cache" / "ui_mols"
+STATIC_MOLS.mkdir(parents=True, exist_ok=True)
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import agent_core as AC          # noqa: E402
+import board as B                # noqa: E402
+import chat_runtime as CHAT      # noqa: E402
+import core_registry as CR       # noqa: E402
+import design_session as DS      # noqa: E402
+import dft_truth as DT           # noqa: E402
+import ref_kb                    # noqa: E402
+import score as S                # noqa: E402
+from design_brief import DesignBrief, format_physical_item  # noqa: E402
+
+FRONTEND_DIST = HERE.parent / "frontend" / "dist"
+
+HOST = os.environ.get("SAMS_AGENT_HOST", "0.0.0.0")
+PORT = int(os.environ.get("SAMS_AGENT_PORT", "8000"))
+PUBLIC_BASE = os.environ.get("SAMS_AGENT_PUBLIC_BASE", f"http://127.0.0.1:{PORT}")
+
+app = FastAPI(
+    title="SAMs Discovery Tools",
+    version="3.0.0",
+    description=(
+        "钙钛矿 SAM 空穴传输分子自主发现工具集（19 类平面/非平面/异构母核、固定膦酸/羧酸锚定、"
+        "已有库与母核统一采用 B3LYP/def2-SVP 真 DFT 指标，新生成分子采用代理模型预测并显式标注口径）。"
+    ),
+    servers=[{"url": PUBLIC_BASE}],
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+app.mount("/static/mols", StaticFiles(directory=str(STATIC_MOLS)), name="mols")
+
+
+def _mol_png_url(smiles: str, size: tuple[int, int] = (420, 280), prefix: str = "") -> Optional[str]:
+    mol = Chem.MolFromSmiles(smiles)
+    if mol is None:
+        return None
+    h = hashlib.sha1(smiles.encode("utf-8")).hexdigest()[:14]
+    out = STATIC_MOLS / f"{prefix}{h}.png"
+    if not out.is_file():
+        rdDepictor.Compute2DCoords(mol)
+        img = Draw.MolToImage(mol, size=size)
+        img.save(str(out))
+    return f"{PUBLIC_BASE}/static/mols/{prefix}{h}.png"
+
+
+def _latest_cid() -> Optional[str]:
+    if not BOARDS_DIR.is_dir():
+        return None
+    cands = []
+    for d in BOARDS_DIR.iterdir():
+        bp = d / "board.json"
+        if bp.is_file():
+            cands.append((d.name, bp.stat().st_mtime))
+    if not cands:
+        return None
+    cands.sort(key=lambda x: -x[1])
+    return cands[0][0]
+
+
+def _pack_top_molecules(cid: str, top_n: int = 3, goal: Optional[dict] = None) -> dict:
+    """将最近探索结果打包为物理指标视图（ADR-0008：隐藏 fitness / weakest / pool_size / cid）。"""
+    bp = BOARDS_DIR / cid / "board.json"
+    if not bp.is_file():
+        return {"error": "未找到对应的探索记录"}
+    b = B.load(bp)
+    g = goal or b.get("goal") or S.load_goal(HERE / "goal_start.json")
+    pool = [r for r in B.read_pool(bp) if not r.get("error")]
+    pool.sort(key=lambda r: -float(r.get("fitness") or -1))
+    top_n = max(1, min(top_n, 6))
+
+    picks = []
+    img_blocks = []
+    for idx, r in enumerate(pool[:top_n], 1):
+        smi = r.get("smiles", "")
+        core = B.core_of(smi)
+        if not r.get("nearest_known") and smi:
+            r["nearest_known"] = ref_kb.nearest(smi).get("nearest_known", "")
+        if DT.apply_to_row(r):
+            S.compose([r], g, source="xtb")
+        url = _mol_png_url(smi)
+        picks.append(format_physical_item(r, g, rank=idx, core=core, image_url=url))
+        if url:
+            img_blocks.append(f"![#{idx} {core}]({url})")
+
+    conc = (b.get("core_concentration") or {}).get("counts") or {}
+    return {
+        "cores_covered": list(conc.keys()),
+        "top_molecules": picks,
+        "markdown_images": "\n".join(img_blocks),
+        "display_hint": (
+            "请以物理指标视图向用户呈现最优候选分子（HOMO、偶极矩 D、logP、SA、达标状态与 2D 结构图），"
+            "不要展示内部综合小数分或调度编号。"
+        ),
+    }
+
+
+def _match_anchor(smi: str, anc_pref: str, anc_col: str = "") -> bool:
+    p = (anc_pref or "any").strip().lower()
+    if p in ("phosphonic", "pa"):
+        return "P(=O)(O)O" in smi or "phosphonic" in anc_col.lower()
+    if p in ("carboxylic", "ca"):
+        return "C(=O)O" in smi or "carboxyl" in anc_col.lower()
+    return True
+
+
+# ------------------------------------------------------------------ Pydantic 请求模型（统一 DesignBrief）
+
+class QuickDesignReq(DesignBrief):
+    core_pref: str = Field("", description="可选母核关键词偏好，如 carbazole、phenothiazine、benzofurocarbazole、spiro_acridine")
+    top_n: int = Field(4, ge=1, le=8, description="返回最优分子数量，默认 4")
+
+
+class ExploreReq(DesignBrief):
+    limit: int = Field(20, ge=5, le=50, description="本轮探索的合格分子数，默认 20（建议 15–30，上限 50）")
+    rounds: int = Field(1, ge=1, le=3, description="探索轮数，默认 1")
+    cores: list[str] = Field(
+        default_factory=lambda: ["all"],
+        description="启用母核列表，默认 ['all'] 启用全部 19 类母核（含平面并环、折角异构与非平面抗聚集核）",
+    )
+    top_n: int = Field(3, ge=1, le=6, description="返回前几个最优分子，默认 3")
+
+
+class StepwiseReq(DesignBrief):
+    session_id: Optional[str] = Field(None, description="可选会话 ID；续接同一会话自动跨轮去重并继承 Shortlist 与否决记录")
+    core: str = Field("carbazole", description="选定的基准母核（见 list_core_benchmarks）")
+    chain_carbons: int = Field(4, ge=1, le=8, description="烷基链碳数（如 2、3、4、6），默认 4")
+    substitution_mode: Literal["symmetric", "mono", "asymmetric"] = Field(
+        "symmetric",
+        description="取代模式：symmetric（对称双取代，默认）| mono（单取代）| asymmetric（非对称双取代）",
+    )
+    preferred_subs: list[str] = Field(default_factory=list, description="指定保留的取代基列表，如 ['F']、['Cl']、['Ph']、['OMe']；指定后只生成该取代基的不同位点异构体，绝不混入其他取代基")
+    strict_subs: bool = Field(True, description="是否严格锁定 preferred_subs（默认 True，做位点扫描时绝不用其他取代基凑数）")
+    exclude_subs: list[str] = Field(default_factory=list, description="需要排除的取代基关键词，如 ['Br', 'I', 'SMe', 'SO2Me']")
+    pin_smiles: list[str] = Field(default_factory=list, description="本轮用户钦点加入 Shortlist 的 SMILES")
+    reject_smiles: list[str] = Field(default_factory=list, description="本轮用户明确否决的 SMILES")
+    batch_size: int = Field(10, ge=4, le=20, description="本步生成并计算指标的分子数，默认 10")
+    top_n: int = Field(4, ge=1, le=10, description="重点展示的最优分子数，默认 4")
+
+
+class ShortlistUpdateReq(BaseModel):
+    session_id: str = Field(..., description="目标 DesignSession ID")
+    pin_smiles: list[str] = Field(default_factory=list, description="加入 Shortlist 的 SMILES")
+    reject_smiles: list[str] = Field(default_factory=list, description="从 Shortlist 移除并记入否决的 SMILES")
+    reject_motifs: list[str] = Field(default_factory=list, description="记入会话否决列表的取代基关键词")
+
+
+class BestMolsReq(BaseModel):
+    top_n: int = Field(3, ge=1, le=6, description="返回最优分子数量，默认 3")
+
+
+class DrawReq(BaseModel):
+    smiles_list: list[str] = Field(..., description="要绘制 2D 结构图的 SMILES 列表（最多 6 个）")
+
+
+class ScoreReq(DesignBrief):
+    smiles_list: list[str] = Field(..., description="要计算 HOMO/偶极/logP/SA/新颖度的 SMILES 列表（最多 6 个）")
+
+
+class SearchKBReq(BaseModel):
+    query: str = Field("", description="按分子名或母核检索，如 phenothiazine、carbazole、benzofurocarbazole")
+    smiles: Optional[str] = Field(None, description="可选，计算该 SMILES 与 269 文献库的最大相似度")
+    top_k: int = Field(5, ge=1, le=10, description="返回条数，默认 5")
+
+
+class CalReq(BaseModel):
+    family: str = Field("", description="可选过滤取代基族，如 CF3、SO2Me、CN")
+
+
+class SynthReq(BaseModel):
+    smiles_list: list[str] = Field(..., description="要评估合成可行性与关键偶联步骤的 SMILES 列表（最多 4 个）")
+
+
+class ChatStreamReq(BaseModel):
+    messages: list[dict] = Field(..., description="对话历史 [{role, content}]")
+    model: str = Field("deepseek-v4.1-flash:1017", description="模型 ID")
+    provider: str = Field("", description="ollama | openai")
+    base_url: str = Field("", description="自定义 API Base URL（可选）")
+    temperature: float = Field(0.25, ge=0.0, le=1.5, description="采样温度")
+    brief: Optional[DesignBrief] = Field(None, description="当前设计任务书")
+    session_id: Optional[str] = Field(None, description="当前步进协同会话 ID")
+
+
+class DiscoverModelsReq(BaseModel):
+    provider: Literal["openai", "ollama"] = Field("openai", description="接口协议：openai | ollama")
+    base_url: str = Field(..., description="API Base URL")
+
+
+# ------------------------------------------------------------------ 独立前端 API 与 OpenAPI 工具端点
+
+@app.get("/", include_in_schema=False)
+def root():
+    idx = FRONTEND_DIST / "index.html"
+    if idx.is_file():
+        return FileResponse(str(idx))
+    return {"service": "SAMs Discovery Tools", "version": "3.0.0", "status": "ok", "openapi": "/openapi.json"}
+
+
+@app.get("/api/models", include_in_schema=False)
+def api_models():
+    return {"models": CHAT.available_models()}
+
+
+@app.post("/api/models/discover", include_in_schema=False)
+def api_models_discover(req: DiscoverModelsReq, x_api_key: Optional[str] = Header(default=None)):
+    return CHAT.discover_models(req.provider, req.base_url, x_api_key or "")
+
+
+@app.post("/api/chat/stream", include_in_schema=False)
+def api_chat_stream(req: ChatStreamReq, x_api_key: Optional[str] = Header(default=None)):
+    brief_dict = req.brief.model_dump() if req.brief is not None else DesignBrief().model_dump()
+    gen = CHAT.stream_agent_chat(
+        req.messages,
+        model=req.model,
+        provider=req.provider,
+        base_url=req.base_url,
+        api_key=x_api_key or "",
+        temperature=req.temperature,
+        brief=brief_dict,
+        session_id=req.session_id,
+    )
+    return StreamingResponse(
+        gen,
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.get("/health", include_in_schema=False)
+def health():
+    return {
+        "status": "ok",
+        "cores_count": len(CR.EXTRA_CORES) + 2,
+        "extra_cores": list(CR.EXTRA_CORES.keys()),
+        "dft_truth": DT.stats(),
+    }
+
+
+@app.get("/tools/list_core_benchmarks", summary="获取 19 个母核的真 DFT 基准性质表与小画幅结构图")
+def list_core_benchmarks():
+    """返回全部可用母核（含平面并环与非平面/非对称抗聚集核）的基准 HOMO/LUMO/Gap/偶极矩与小画幅缩略图，供步进设计由人自主选核。"""
+    p = HERE / "data" / "core_dft_benchmarks.json"
+    if not p.is_file():
+        return {"error": "尚未生成 core_dft_benchmarks.json，请先运行 calc_core_benchmarks.py"}
+    data = json.loads(p.read_text(encoding="utf-8"))
+    rows = [
+        "| 结构缩略图 | 母核 (`core`) | 中文名 | 构型 | HOMO (eV) | LUMO (eV) | Gap (eV) | 偶极 (D) | 口径 |",
+        "|---|---|---|---|---:|---:|---:|---:|---|",
+    ]
+    for it in data.get("cores") or []:
+        turl = _mol_png_url(it.get("smiles", ""), size=(180, 120), prefix="thumb_")
+        it["thumb_url"] = turl
+        img_cell = f"![{it['core']}]({turl})" if turl else "-"
+        homo_v = it.get("dft_homo_eV") if it.get("dft_homo_eV") is not None else it.get("est_homo_eV")
+        dip_v = it.get("dft_dipole_D") if it.get("dft_dipole_D") is not None else it.get("est_dipole_D")
+        lumo_s = f"{it['dft_lumo_eV']}" if it.get("dft_lumo_eV") is not None else "-"
+        gap_s = f"{it['dft_gap_eV']}" if it.get("dft_gap_eV") is not None else "-"
+        src = it.get("source") or "B3LYP/def2-SVP"
+        gcls = it.get("geometry_class") or "平面并环"
+        rows.append(
+            f"| {img_cell} | `{it['core']}` | {it['name_cn']} | {gcls} | "
+            f"{homo_v if homo_v is not None else '-'} | {lumo_s} | {gap_s} | "
+            f"{dip_v if dip_v is not None else '-'} | {src} |"
+        )
+    data["markdown_table"] = "\n".join(rows)
+    data["instruction"] = (
+        "请直接原样输出 markdown_table（含小画幅缩略图与统一基准数值），"
+        "由用户自主选定母核、烷基链长与取代模式（symmetric / mono / asymmetric），不要替用户选核。"
+    )
+    return data
+
+
+@app.post("/tools/quick_design", summary="路线1·快速设计：按 DesignBrief 统一检索 269 文献库与 821 DFT 库")
+def quick_design(req: QuickDesignReq):
+    """快速设计路线：按同一份 DesignBrief 与 score.py 物理评分统一检索 269 只读文献库（自算缓存，彻底隐藏杂口径原文献 HOMO/LUMO）与 821 DFT 库。"""
+    sa_dir = str(HERE.parent / "skills" / "sa-score")
+    lp_dir = str(HERE.parent / "skills" / "mol-logp")
+    for d in (sa_dir, lp_dir):
+        if d not in sys.path:
+            sys.path.insert(0, d)
+    from mol_logp import logp as calc_logp
+    from sa_score import sa
+
+    CR.register_cores()
+    goal = req.to_goal(S.load_goal(HERE / "goal_start.json"))
+    core_kw = req.core_pref.strip().lower()
+
+    # 1) 检索 269 文献库（使用独立自算缓存，绝不输出杂口径原文献 HOMO/LUMO）
+    lit_db = ref_kb.merged_db()
+    lit_rows = []
+    for x in lit_db:
+        if core_kw and core_kw not in x["backbone"]:
+            continue
+        if not _match_anchor(x["smiles"], req.anchor, x["anchor"]):
+            continue
+        r = {
+            "smiles": x["smiles"],
+            "HOMO_eV": x.get("HOMO_eV"),
+            "dipole_xtb_D": x.get("dipole_xtb_D"),
+            "axial_cos": x.get("axial_cos"),
+            "SA": x.get("SA"),
+            "logP": x.get("logP"),
+            "sim_max": 0.0,
+            "metric_source": x.get("metric_source") or "surrogate_pred",
+            "dft_source": x.get("dft_source") or "",
+            "_meta": x,
+        }
+        if r["SA"] in (None, ""):
+            sv, _ = sa(x["smiles"])
+            r["SA"] = round(float(sv), 3) if sv is not None else ""
+        if r["logP"] in (None, ""):
+            lp, _ = calc_logp(x["smiles"])
+            r["logP"] = round(float(lp), 3) if lp is not None else ""
+        lit_rows.append(r)
+
+    # 文献库自算缓存中偶极可能尚未全量补齐，允许按已算 HOMO/logP/SA 统一排序
+    lit_goal = dict(goal)
+    if lit_rows and not any(r.get("dipole_xtb_D") not in (None, "") for r in lit_rows):
+        lit_goal["dipole_mode"] = "off"
+    S.compose(lit_rows, lit_goal, source="xtb")
+    lit_rows.sort(
+        key=lambda r: (
+            -float(r.get("fitness") or 0),
+            -(r["_meta"].get("n_devices") or 0),
+            -(r["_meta"].get("pce_median") or 0),
+        )
+    )
+
+    # 对排在前 top_n 的文献分子，若偶极缓存尚未补齐则实时补算（仅 3-4 个，秒级），确保前端不出现空白 '-'
+    top_lit_slice = lit_rows[:req.top_n]
+    need_dip_smis = [r["smiles"] for r in top_lit_slice if r.get("dipole_xtb_D") in (None, "")]
+    if need_dip_smis:
+        try:
+            import scorer
+            filled = scorer.score_smiles(need_dip_smis, backend="local")
+            by_s = {x["smiles"]: x for x in filled if not x.get("error")}
+            for r in top_lit_slice:
+                hit = by_s.get(r["smiles"])
+                if hit and hit.get("dipole_xtb_D") not in (None, ""):
+                    r["dipole_xtb_D"] = hit["dipole_xtb_D"]
+            S.compose(top_lit_slice, goal, source="xtb")
+        except Exception:                             # noqa: BLE001
+            pass
+
+    lit_top = []
+    for idx, r in enumerate(top_lit_slice, 1):
+        meta = r["_meta"]
+        url = _mol_png_url(meta["smiles"])
+        lit_top.append(
+            format_physical_item(
+                r, goal, rank=idx,
+                core=meta["backbone"] or B.core_of(meta["smiles"]),
+                image_url=url,
+                extra={
+                    "name": meta["name"],
+                    "anchor": meta["anchor"] or "-",
+                    "n_devices": meta["n_devices"],
+                    "pce_median": meta["pce_median"],
+                    "pce_best": meta["pce_best"],
+                    "source": "269_ref_self_scored",
+                },
+            )
+        )
+
+    # 2) 检索 821 统一 B3LYP/def2-SVP DFT 库（统一用 score.py 非对称 VBM 对齐 + logP + SA 排序）
+    from janusfc import filter as _jf
+    dft_csv = HERE / "data" / "tm_pass_821.csv"
+    dft_rows = []
+    if dft_csv.is_file():
+        with dft_csv.open(newline="", encoding="utf-8-sig") as fh:
+            for r in csv.DictReader(fh):
+                smi = (r.get("smiles") or "").strip()
+                if not smi or not _match_anchor(smi, req.anchor):
+                    continue
+                try:
+                    homo = float(r.get("dft_homo_eV") or "")
+                    dip = float(r.get("dft_dipole_D") or "")
+                except ValueError:
+                    continue
+                if not (math.isfinite(homo) and math.isfinite(dip)):
+                    continue
+                cname = None
+                if core_kw:
+                    mol = Chem.MolFromSmiles(smi)
+                    cname, _ = _jf.identify_core(mol) if mol else (None, None)
+                    if not cname or core_kw not in cname.lower():
+                        continue
+                # 821 DFT 库已是真值，直接按真值构造输入并绕开 MACE 偏差扣除
+                dft_rows.append({
+                    "smiles": smi,
+                    "HOMO_eV": homo,
+                    "dipole_xtb_D": dip,
+                    "metric_source": "dft_B3LYP_def2SVP",
+                    "dft_source": "821_dft_B3LYP_def2SVP",
+                    "site": r.get("site") or "-",
+                    "subs_named": r.get("subs") or r.get("fam") or "-",
+                    "SA": 2.2,
+                    "sim_max": 0.5,
+                    "_cname": cname,
+                })
+
+    dft_goal = {**goal, "dipole_cal": {"xtb": [1.0, 0.0]}}
+    # 先粗算 HOMO+偶极排序取前 25，再补精算 SA、logP、core
+    S.compose(dft_rows, dft_goal, source="xtb")
+    dft_rows.sort(key=lambda r: -float(r.get("fitness") or -1))
+    shortlist_dft = dft_rows[:25]
+    for r in shortlist_dft:
+        sv, _ = sa(r["smiles"])
+        lp, _ = calc_logp(r["smiles"])
+        r["SA"] = round(float(sv), 2) if sv is not None else ""
+        r["logP"] = round(float(lp), 2) if lp is not None else ""
+        if not r.get("_cname"):
+            mol = Chem.MolFromSmiles(r["smiles"])
+            cname, _ = _jf.identify_core(mol) if mol else (None, None)
+            r["_cname"] = cname or "other"
+    S.compose(shortlist_dft, dft_goal, source="xtb")
+    shortlist_dft.sort(key=lambda r: -float(r.get("fitness") or -1))
+
+    dft_top = []
+    for idx, r in enumerate(shortlist_dft[:req.top_n], 1):
+        url = _mol_png_url(r["smiles"])
+        dft_top.append(
+            format_physical_item(
+                r, dft_goal, rank=idx,
+                core=r.get("_cname") or "other",
+                image_url=url,
+                extra={"source": "821_dft_B3LYP_def2SVP"},
+            )
+        )
+
+    imgs = []
+    for x in lit_top[:2]:
+        if x.get("image_url"):
+            imgs.append(f"![文献 {x['name']}]({x['image_url']})")
+    for i, x in enumerate(dft_top[:2], 1):
+        if x.get("image_url"):
+            imgs.append(f"![DFT库 #{i} {x['core']}]({x['image_url']})")
+
+    return {
+        "route": "quick_design",
+        "brief": req.summary_dict(),
+        "disclaimer": ref_kb.CALIBRATION_DISCLAIMER,
+        "literature_matches": lit_top,
+        "dft_library_matches": dft_top,
+        "markdown_images": "\n".join(imgs),
+        "next_hint": "可直接采用上述候选分子，或增删取代基微调后调用 score_smiles / check_synthesizability 验算。",
+    }
+
+
+@app.post("/tools/explore_sams", summary="路线2·完整流程设计：按 DesignBrief 多核批量探索")
+def explore_sams(req: ExploreReq):
+    """按 DesignBrief（VBM、轴向偶极窗、logP 窗、SA 上限）在多类母核空间批量探索新分子，返回物理指标视图与 2D 结构图。"""
+    cid = f"session_{uuid.uuid4().hex[:6]}"
+    goal = req.to_goal(S.load_goal(HERE / "goal_start.json"))
+    AC._tool_run_campaign_round(
+        cid=cid,
+        rounds=req.rounds,
+        limit=req.limit,
+        extra_cores=req.cores,
+        resume=False,
+        use_llm_screen=False,
+        validate=0,
+        goal_overrides=goal,
+    )
+    res = _pack_top_molecules(cid, top_n=req.top_n, goal=goal)
+    res["route"] = "explore_sams"
+    res["brief"] = req.summary_dict()
+    return res
+
+
+@app.post("/tools/stepwise_design", summary="路线3·步进协同设计：带持久化会话与三档取代模式的小批量迭代")
+def stepwise_design(req: StepwiseReq):
+    """以选定母核、烷基链长与取代模式（symmetric/mono/asymmetric）生成小批量候选并算完物理指标，自动跨轮去重并维护钦点 Shortlist。"""
+    import janus_generate as JG
+    import scorer
+    import structural as ST
+
+    CR.register_cores()
+    core_name = req.core.strip()
+    base_spec = {
+        "core": core_name,
+        "chain_carbons": req.chain_carbons,
+        "anchor": req.anchor,
+        "substitution_mode": req.substitution_mode,
+    }
+    sess = DS.load_or_create(req.session_id, req.summary_dict(), base_spec)
+    DS.apply_feedback(
+        sess,
+        pin_smiles=req.pin_smiles,
+        reject_smiles=req.reject_smiles,
+        reject_motifs=req.exclude_subs,
+    )
+    already_seen = DS.seen_set(sess)
+
+    seeds = [str(p) for p in JG.DEFAULT_SEEDS[1:]]
+    for extra_f in (HERE / "learn_extra_ewg.txt", HERE / "learn_extra_pi.txt"):
+        if extra_f.is_file():
+            seeds.append(str(extra_f))
+    if core_name in CR.EXTRA_CORES:
+        sf = HERE / "data" / "stepwise_core_seeds.txt"
+        CR.write_seed_file(sf, [core_name])
+        seeds.append(str(sf))
+
+    extra = HERE / "data" / "learn_plus.txt"
+    extra_path = str(extra) if extra.is_file() else str(JG.DEFAULT_EXTRA)
+    from janusfc.filter import make_core_family_filter
+    from janusfc.fixedcore import FixedCoreSpace
+
+    seed_lines = []
+    for p in [str(JG.DEFAULT_SEEDS[0])] + seeds:
+        pf = Path(p)
+        if pf.is_file():
+            seed_lines += [ln.strip() for ln in pf.read_text(encoding="utf-8-sig").splitlines() if ln.strip()]
+
+    filt = make_core_family_filter(
+        str(JG.DEFAULT_SEEDS[0]),
+        extra_smiles_file=extra_path,
+        pairwise_symmetric=(req.substitution_mode == "symmetric"),
+        verbose=False,
+    )[0]
+    space = FixedCoreSpace.from_seeds(seed_lines)
+    if core_name not in space.templates:
+        return {"error": f"未找到母核 {core_name}，可选: {sorted(space.templates.keys())}"}
+
+    def _cand_valid(smi: str) -> bool:
+        if CR.has_nonaromatic_alkene(smi):
+            return False
+        if req.anchor == "carboxylic":
+            mol = Chem.MolFromSmiles(smi)
+            return mol is not None and "C(=O)O" in smi and "P(=O)(O)O" not in smi
+        return bool(filt(smi))
+
+    def _chain_ok(ch: str) -> bool:
+        if req.anchor == "carboxylic" and "C(=O)O" not in ch:
+            return False
+        if req.anchor == "phosphonic" and "P(=O)(O)O" not in ch:
+            return False
+        c_only = ch.replace("*", "").replace("[13CH3]", "")
+        if "P(" in c_only:
+            prefix = c_only.split("P(")[0]
+            return prefix.count("C") == req.chain_carbons and "c" not in prefix
+        if "C(" in c_only:
+            prefix = c_only.split("C(")[0]
+            return prefix.count("C") == req.chain_carbons and "c" not in prefix
+        return True
+
+    matched_chains = [c for c in space.chains if _chain_ok(c)] or list(space.chains[:2])
+    picked_smis: list[str] = []
+    batch_seen: set[str] = set()
+    pref_lower = [x.strip().lower() for x in req.preferred_subs if x.strip()]
+    excl_lower = [x.strip().lower() for x in (sess.get("rejected_motifs") or []) if x.strip()]
+
+    def _sub_match(sub_list: list[str], kw_list: list[str], exact_short: bool = False) -> bool:
+        low_subs = [s.lower() for s in sub_list]
+        for kw in kw_list:
+            for s in low_subs:
+                if exact_short and len(kw) <= 3:
+                    if s == kw:
+                        return True
+                elif kw in s:
+                    return True
+        return False
+
+    def _collect(require_pref: bool) -> None:
+        for cand in CR.enumerate_mode(space, core_name, matched_chains, mode=req.substitution_mode, limit=4000):
+            try:
+                smi = space.render(cand)
+            except (ValueError, RuntimeError):
+                continue
+            can = DS._canon(smi)
+            if not can or can in batch_seen or can in already_seen or not _cand_valid(smi):
+                continue
+            ann = ST.annotate(smi)
+            sub_list = ann.get("subs") or []
+            if excl_lower and _sub_match(sub_list, excl_lower, exact_short=True):
+                continue
+            if require_pref and pref_lower:
+                # 若指定了取代基做位点扫描，要求所有环取代基均命中目标取代基集合，绝不混入杂基团
+                if not sub_list or not all(_sub_match([s], pref_lower, exact_short=True) for s in sub_list):
+                    continue
+            batch_seen.add(can)
+            picked_smis.append(smi)
+            if len(picked_smis) >= req.batch_size:
+                return
+
+    _collect(require_pref=True)
+    # 仅当用户显式允许放宽（strict_subs=False）且 1 个都没命中时才回退，避免位点扫描时混入其他取代基
+    if len(picked_smis) == 0 and pref_lower and not req.strict_subs:
+        _collect(require_pref=False)
+
+    if not picked_smis:
+        DS.save_session(sess)
+        return {
+            "session_id": sess["session_id"],
+            "round": sess["round"],
+            "shortlist": sess["shortlist"],
+            "error": f"当前会话在 {core_name} + {req.chain_carbons}C ({req.substitution_mode}) 下未筛出未看过的合法新分子，请切换取代模式、放宽排除词或更换母核。",
+        }
+
+    goal = req.to_goal(S.load_goal(HERE / "goal_start.json"))
+    rows = scorer.score_smiles(picked_smis, backend="local")
+    for r in rows:
+        if r.get("error"):
+            continue
+        ann = ST.annotate(r["smiles"])
+        r["site"] = ann.get("site")
+        r["subs_named"] = ",".join(ann.get("subs") or [])
+        DT.apply_to_row(r)
+    S.compose(rows, goal, source="xtb")
+
+    ok_rows = [r for r in rows if not r.get("error")]
+    ok_rows.sort(key=lambda r: -float(r.get("fitness") or -1))
+
+    top_rows = []
+    imgs = []
+    for idx, r in enumerate(ok_rows[:req.top_n], 1):
+        smi = r["smiles"]
+        url = _mol_png_url(smi)
+        if url:
+            imgs.append(f"![#{idx} {core_name}]({url})")
+        top_rows.append(
+            format_physical_item(
+                r, goal, rank=idx, core=core_name, image_url=url,
+                extra={"substitution_mode": req.substitution_mode},
+            )
+        )
+
+    DS.record_round(sess, [r["smiles"] for r in ok_rows], top_rows)
+    DS.save_session(sess)
+
+    return {
+        "route": "stepwise_design",
+        "session_id": sess["session_id"],
+        "round": sess["round"],
+        "brief": req.summary_dict(),
+        "base_spec": base_spec,
+        "evaluated_count": len(ok_rows),
+        "shortlist": sess["shortlist"],
+        "rejected_motifs": sess["rejected_motifs"],
+        "top_molecules": top_rows,
+        "markdown_images": "\n".join(imgs),
+        "next_hint": (
+            f"已完成第 {sess['round']} 轮（session_id={sess['session_id']}）。"
+            "请按物理指标视图展示最优候选与 2D 结构图，询问用户是否将满意分子加入 Shortlist、否决某些基团，或换核/切换取代模式继续下一轮。"
+        ),
+    }
+
+
+@app.get("/tools/list_sessions", summary="列出所有持久化步进协同设计会话")
+def list_sessions():
+    """供前端或对话查询历史 DesignSession 及其 Shortlist 数量。"""
+    return {"sessions": DS.list_sessions()}
+
+
+@app.get("/tools/session/{session_id}", summary="读取单个步进协同设计会话详情与 Shortlist")
+def get_session(session_id: str):
+    sess = DS.load_session(session_id)
+    if sess is None:
+        return {"error": f"未找到会话 {session_id}"}
+    return {
+        "session_id": sess["session_id"],
+        "round": sess.get("round", 0),
+        "brief": sess.get("brief"),
+        "base_spec": sess.get("base_spec"),
+        "shortlist": sess.get("shortlist") or [],
+        "rejected_motifs": sess.get("rejected_motifs") or [],
+        "seen_count": len(sess.get("seen_smiles") or []),
+        "history": (sess.get("history") or [])[-10:],
+    }
+
+
+class ExportShortlistReq(BaseModel):
+    items: list[dict] = Field(..., description="Shortlist 分子对象列表（至少含 smiles）")
+    fmt: Literal["csv", "sdf"] = Field("csv", description="导出格式：csv（实验表）| sdf（含 GFN2-xTB 3D 构象与物理属性标签）")
+
+
+@app.post("/tools/export_shortlist", summary="导出 Shortlist 为 CSV 实验表或 3D SDF 构象文件")
+def export_shortlist(req: ExportShortlistReq):
+    """将 Shortlist 导出为可直接打开的 UTF-8 CSV 表格或带 GFN2-xTB 3D 构象与物理属性标签的 SDF 文件。"""
+    import io
+
+    items = [x for x in (req.items or []) if isinstance(x, dict) and (x.get("smiles") or "").strip()][:50]
+    if not items:
+        return Response(content="Shortlist 为空", status_code=400, media_type="text/plain; charset=utf-8")
+
+    if req.fmt == "csv":
+        buf = io.StringIO()
+        cols = ["rank", "name", "core", "site", "subs", "HOMO_eV", "dipole_D", "logP", "SA", "sim_max", "nearest_known", "smiles"]
+        w = csv.DictWriter(buf, fieldnames=cols)
+        w.writeheader()
+        for idx, it in enumerate(items, 1):
+            w.writerow({
+                "rank": idx,
+                "name": it.get("name") or "",
+                "core": it.get("core") or B.core_of(it["smiles"]),
+                "site": it.get("site") or "",
+                "subs": it.get("subs") or "",
+                "HOMO_eV": it.get("HOMO_eV") if it.get("HOMO_eV") is not None else "",
+                "dipole_D": it.get("dipole_D") if it.get("dipole_D") is not None else "",
+                "logP": it.get("logP") if it.get("logP") is not None else "",
+                "SA": it.get("SA") if it.get("SA") is not None else "",
+                "sim_max": it.get("sim_max") if it.get("sim_max") is not None else "",
+                "nearest_known": it.get("nearest_known") or "",
+                "smiles": it["smiles"],
+            })
+        data = ("\ufeff" + buf.getvalue()).encode("utf-8")
+        return Response(
+            content=data,
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="sams_shortlist.csv"'},
+        )
+
+    # SDF: 附带 GFN2-xTB 3D 构象与全部物理指标 SD 属性
+    import xtb_cache
+
+    sdf_buf = io.StringIO()
+    writer = Chem.SDWriter(sdf_buf)
+    written = 0
+    for idx, it in enumerate(items, 1):
+        smi = it["smiles"].strip()
+        mol, _ = xtb_cache.geom(smi, seed=42)
+        if mol is None:
+            mol = Chem.MolFromSmiles(smi)
+        if mol is None:
+            continue
+        title = it.get("name") or f"SAM_{idx}_{it.get('core') or B.core_of(smi)}"
+        mol.SetProp("_Name", str(title))
+        for k in ("core", "site", "subs", "HOMO_eV", "dipole_D", "logP", "SA", "nearest_known", "smiles"):
+            v = it.get(k)
+            if v not in (None, ""):
+                mol.SetProp(k, str(v))
+        writer.write(mol)
+        written += 1
+    writer.close()
+    if written == 0:
+        return Response(content="无有效分子可导出", status_code=400, media_type="text/plain; charset=utf-8")
+    return Response(
+        content=sdf_buf.getvalue().encode("utf-8"),
+        media_type="chemical/x-mdl-sdfile",
+        headers={"Content-Disposition": 'attachment; filename="sams_shortlist_3d.sdf"'},
+    )
+
+
+@app.post("/tools/update_shortlist", summary="更新步进会话的钦点 Shortlist 或否决特征")
+def update_shortlist(req: ShortlistUpdateReq):
+    sess = DS.load_session(req.session_id)
+    if sess is None:
+        return {"error": f"未找到会话 {req.session_id}"}
+    DS.apply_feedback(
+        sess,
+        pin_smiles=req.pin_smiles,
+        reject_smiles=req.reject_smiles,
+        reject_motifs=req.reject_motifs,
+    )
+    DS.save_session(sess)
+    return {
+        "session_id": sess["session_id"],
+        "shortlist": sess["shortlist"],
+        "rejected_motifs": sess["rejected_motifs"],
+    }
+
+
+@app.post("/tools/get_best_molecules", summary="获取最近最优的几个候选分子与结构图")
+def get_best_molecules(req: BestMolsReq):
+    cid = _latest_cid()
+    if not cid:
+        return {"error": "尚无探索记录，请先调用 explore_sams 或 stepwise_design。"}
+    return _pack_top_molecules(cid, top_n=req.top_n)
+
+
+@app.post("/tools/draw_molecules", summary="绘制分子 2D 结构图")
+def draw_molecules(req: DrawReq):
+    out = []
+    imgs = []
+    for i, smi in enumerate(req.smiles_list[:6], 1):
+        url = _mol_png_url(smi)
+        if url:
+            core = B.core_of(smi)
+            out.append({"index": i, "core": core, "smiles": smi, "image_url": url})
+            imgs.append(f"![#{i} {core}]({url})")
+    return {"drawn": len(out), "items": out, "markdown_images": "\n".join(imgs)}
+
+
+@app.post("/tools/score_smiles", summary="实时评估自定义 SMILES 的统一物理指标")
+def score_smiles(req: ScoreReq):
+    """按 DesignBrief 口径计算指定 SMILES 的 HOMO、有符号轴向偶极 μ∥、logP、SA、文献相似度与达标状态，并附 2D 结构图。"""
+    goal = req.to_goal(S.load_goal(HERE / "goal_start.json"))
+    res, _ = AC._tool_score_custom_smiles(req.smiles_list[:6], goal_overrides=goal)
+    imgs = []
+    for i, item in enumerate(res.get("scored") or [], 1):
+        if not item.get("error"):
+            url = _mol_png_url(item["smiles"])
+            item["image_url"] = url
+            if url:
+                imgs.append(f"![#{i} {item.get('core', '')}]({url})")
+    res["brief"] = req.summary_dict()
+    res["markdown_images"] = "\n".join(imgs)
+    return res
+
+
+def _mol_to_topology_mermaid(mol) -> str:
+    """纯 RDKit 生成轻量 Mermaid 分子图拓扑，无第三方私包依赖。"""
+    lines = ["graph LR"]
+    for a in mol.GetAtoms():
+        idx = a.GetIdx()
+        sym = a.GetSymbol()
+        arom = "*" if a.GetIsAromatic() else ""
+        lines.append(f"  a{idx}[\"{sym}{idx}{arom}\"]")
+    bmap = {1.0: "---", 1.5: "-.-", 2.0: "===", 3.0: "===#==="}
+    for b in mol.GetBonds():
+        u, v = b.GetBeginAtomIdx(), b.GetEndAtomIdx()
+        conn = bmap.get(b.GetBondTypeAsDouble(), "---")
+        lines.append(f"  a{u} {conn} a{v}")
+    return "\n".join(lines)
+
+
+@app.post("/tools/check_synthesizability", summary="显式分子图拓扑与合成可行性评估")
+def check_synthesizability(req: SynthReq):
+    """结合 RDKit SA（阈值 <= 2.5）、结构风险标、SAM 偶联线索与显式分子图拓扑，由大模型完成简易逆合成与可合成性推断（ADR-0010）。"""
+    import structural as ST
+
+    sa_dir = str(HERE.parent / "skills" / "sa-score")
+    if sa_dir not in sys.path:
+        sys.path.insert(0, sa_dir)
+    from sa_score import sa
+
+    CR.register_cores()
+    items = []
+    imgs = []
+    for idx, smi in enumerate(req.smiles_list[:4], 1):
+        mol = Chem.MolFromSmiles(smi)
+        if mol is None:
+            items.append({"smiles": smi, "error": "INVALID_SMILES"})
+            continue
+        sa_v, _ = sa(smi)
+        ann = ST.annotate(smi)
+        mc_graph = _mol_to_topology_mermaid(mol)
+        subs = ann.get("subs") or []
+        core = B.core_of(smi)
+        risks = []
+        hints = []
+
+        if sa_v is not None and sa_v > 2.5:
+            risks.append(f"SA={sa_v:.2f} 超过 2.5 易合成线")
+        if len(subs) == 2 and subs[0] != subs[1]:
+            risks.append("非对称双取代：通常需单边保护或分步偶联，提纯与步数成本更高")
+        if ann.get("site") in ("1/8", "4/5", "d2"):
+            risks.append(f"位点 {ann.get('site')} 存在高空间位阻风险")
+        if ann.get("bare_halogen"):
+            risks.append("含裸卤素取代基")
+        if ann.get("thioether"):
+            risks.append("含硫醚易氧化风险")
+        if ann.get("iodo"):
+            risks.append("含 C-I 光不稳定风险")
+
+        # 基于 SAM 常规合成规律生成结构化关键断键线索（辅助图拓扑推断）
+        if "P(=O)(O)O" in smi:
+            hints.append("锚定链引入：N-H 母核经 NaH/K2CO3 亲核取代接 ω-溴代烷基膦酸二乙酯，再用 TMSBr 水解脱酯得膦酸")
+        elif "C(=O)O" in smi:
+            hints.append("锚定链引入：N-H 母核经 N-烷基化接 ω-溴代脂肪酸酯，随后碱水解酸化得羧酸")
+        if subs:
+            uniq_subs = list(dict.fromkeys(subs))
+            if any(any(k in s for k in ("Ph", "Th", "Naph", "Py", "Ar", "Fur", "c1")) for s in uniq_subs):
+                hints.append(f"芳香环修饰（{', '.join(uniq_subs)}）：优先由卤代母核与对应芳基硼酸/硼酸酯经 Suzuki-Miyaura 偶联构建")
+            if any(s in ("F", "Cl", "Br") for s in uniq_subs):
+                hints.append(f"卤素位点（{', '.join(uniq_subs)}）：优先选用商业卤代母核前体或 NBS/NCS 区域选择性卤化")
+            if any(k in ",".join(uniq_subs) for k in ("OMe", "Me", "tBu")):
+                hints.append(f"供电子基（{', '.join(uniq_subs)}）：建议在关环或商业母核阶段直接带入，减少后期官能团转化")
+            if len(subs) == 2 and subs[0] != subs[1]:
+                hints.append("非对称双取代策略：建议选用单溴/氯-碘混卤母核分步偶联，或控制当量单偶联后柱层析分离")
+        else:
+            hints.append("无额外环取代基：商业裸核经 N-烷基化与脱保护 2 步即可获得")
+
+        url = _mol_png_url(smi)
+        if url:
+            imgs.append(f"![#{idx} {core}]({url})")
+        items.append({
+            "index": idx,
+            "core": core,
+            "site": ann.get("site"),
+            "subs": subs,
+            "SA": round(float(sa_v), 3) if sa_v is not None else None,
+            "sa_pass_2_5": (sa_v is not None and sa_v <= 2.5),
+            "risk_flags": risks,
+            "retrosynthesis_hints": hints,
+            "topology_graph": mc_graph,
+            "image_url": url,
+            "smiles": smi,
+        })
+    return {
+        "evaluated": len(items),
+        "items": items,
+        "markdown_images": "\n".join(imgs),
+        "instruction": (
+            "请结合每个分子的 SA（<=2.5为佳）、risk_flags、retrosynthesis_hints 与显式分子图拓扑结构（topology_graph），"
+            "给出简洁的合成可行性分级（易/中/难）与 2–4 步关键偶联/断键路线推断；不要提及任何底层编码工具名称。"
+        ),
+    }
+
+
+@app.post("/tools/search_ref_kb", summary="检索 269 分子只读文献库（隐藏杂口径原文献 HOMO/LUMO）")
+def search_ref_kb(req: SearchKBReq):
+    """只读检索 269 文献 SAM 分子的器件数、PCE 经验与我方统一自算缓存值，或计算结构相似度。"""
+    res, _ = AC._tool_search_ref_kb(req.query, req.smiles, req.top_k)
+    return res
+
+
+@app.post("/tools/check_dft_calibration", summary="查询 DFT 外域高偏差族与校准状态")
+def check_dft_calibration(req: CalReq):
+    res, _ = AC._tool_check_dft_calibration(req.family)
+    return res
+
+
+if (FRONTEND_DIST / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="frontend_assets")
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host=HOST, port=PORT)

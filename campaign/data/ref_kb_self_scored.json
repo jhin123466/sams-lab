@@ -1,0 +1,1346 @@
+{
+  "protocol": "TM-HOMO_821 + MACE_ft821 + GFN2-xTB(seed=42) + Crippen_logP + RDKit_SA",
+  "updated": "2026-12-12 15:08",
+  "count": 269,
+  "entries": {
+    "Cc1ccc2c(c1)c1cc(C)ccc1n2CCCCP(=O)(O)O": {
+      "HOMO_eV": -5.418,
+      "SA": 2.33,
+      "logP": 4.369
+    },
+    "O=P(O)(O)CCn1c2ccccc2c2ccccc21": {
+      "HOMO_eV": -5.642,
+      "SA": 2.18,
+      "logP": 2.972
+    },
+    "COc1ccc2c(c1)c1cc(OC)ccc1n2CCP(=O)(O)O": {
+      "HOMO_eV": -4.934,
+      "SA": 2.34,
+      "logP": 2.989
+    },
+    "O=P(O)(O)CCCCn1c2ccccc2c2ccccc21": {
+      "HOMO_eV": -5.362,
+      "SA": 2.14,
+      "logP": 3.752
+    },
+    "Cc1ccc(N(c2ccc(C)cc2)c2ccc3c(c2)c2cc(N(c4ccc(C)cc4)c4ccc(C)cc4)ccc2n3-c2ccc(C(=O)O)cc2)cc1": {
+      "HOMO_eV": -4.698,
+      "SA": 2.6,
+      "logP": 12.655
+    },
+    "O=P(O)(O)CCCCn1c2ccc3ccccc3c2c2c3ccccc3ccc21": {
+      "HOMO_eV": -5.355,
+      "SA": 2.44,
+      "logP": 6.059
+    },
+    "COc1ccc2c(c1)c1cc(OC)ccc1n2CCCCP(=O)(O)O": {
+      "HOMO_eV": -4.966,
+      "SA": 2.32,
+      "logP": 3.77
+    },
+    "O=P(O)(O)CCn1c2ccc(Br)cc2c2ccc(Br)cc21": {
+      "HOMO_eV": -5.872,
+      "SA": 2.55,
+      "logP": 4.497
+    },
+    "O=P(O)(O)CCCCn1c2ccc(-c3ccccc3)cc2c2cc(-c3ccccc3)ccc21": {
+      "HOMO_eV": -5.284,
+      "SA": 2.3,
+      "logP": 7.086
+    },
+    "COc1ccc(N(c2ccc(OC)cc2)c2ccc3c(c2)c2cc(N(c4ccc(OC)cc4)c4ccc(OC)cc4)ccc2n3CCP(=O)(O)O)cc1": {
+      "HOMO_eV": -5.116,
+      "SA": 2.85,
+      "logP": 9.946
+    },
+    "O=P(O)(O)CCCCn1c2ccc(Br)cc2c2cc(-c3ccccc3)ccc21": {
+      "HOMO_eV": -5.516,
+      "SA": 2.33,
+      "logP": 6.182
+    },
+    "Nn1c(-c2cccc(C(=O)O)c2)nnc1-c1cccc(C(=O)O)c1": {
+      "HOMO_eV": -6.464,
+      "SA": 2.14,
+      "logP": 1.722
+    },
+    "O=P(O)(O)CCN1c2ccc(Br)cc2Sc2cc(Br)ccc21": {
+      "HOMO_eV": -5.319,
+      "SA": 2.79,
+      "logP": 4.992
+    },
+    "O=P(O)(O)CCCCn1c2ccccc2c2cc(-c3ccc4c(c3)c3ccccc3n4-c3ccccc3)ccc21": {
+      "HOMO_eV": -5.219,
+      "SA": 2.56,
+      "logP": 8.517
+    },
+    "O=P(O)(O)CCCCn1c2ccccc2c2c3sc4ccccc4c3ccc21": {
+      "HOMO_eV": -5.449,
+      "SA": 2.57,
+      "logP": 6.12
+    },
+    "O=P(O)(O)CCCCn1c2ccc(Br)cc2c2cc(-c3ccc4c(c3)c3cc(Br)ccc3n4CCCCP(=O)(O)O)ccc21": {
+      "HOMO_eV": -5.509,
+      "SA": 3.0,
+      "logP": 9.01
+    },
+    "COCCOc1ccc2c(c1)c1cc(OCCOC)ccc1n2CCCCP(=O)(O)O": {
+      "HOMO_eV": -5.147,
+      "SA": 2.55,
+      "logP": 3.803
+    },
+    "O=P(O)(O)CCCCn1c2ccccc2c2c3ccccc3ccc21": {
+      "HOMO_eV": -5.306,
+      "SA": 2.3,
+      "logP": 4.906
+    },
+    "COc1ccc(N(c2ccc(/C=C(\\C#N)P(=O)(O)O)cc2)c2ccc(OC)cc2)cc1": {
+      "HOMO_eV": -5.266,
+      "SA": 2.62,
+      "logP": 5.216
+    },
+    "O=P(O)(O)CCCCn1c2ccc(I)cc2c2cc(I)ccc21": {
+      "HOMO_eV": -5.589,
+      "SA": 2.7,
+      "logP": 4.962
+    },
+    "O=C(O)c1ccc(P(=O)(c2ccc(C(=O)O)cc2)c2ccc(C(=O)O)cc2)cc1": {
+      "HOMO_eV": -6.173,
+      "SA": 2.16,
+      "logP": 2.421
+    },
+    "O=P(O)(O)Cc1ccc(Br)cc1": {
+      "HOMO_eV": -6.597,
+      "SA": 2.15,
+      "logP": 2.127
+    },
+    "COc1ccc2c(c1)c1cc(OC)ccc1n2-c1ccc(P(=O)(O)O)cc1": {
+      "HOMO_eV": -5.165,
+      "SA": 2.31,
+      "logP": 3.604
+    },
+    "O=P(O)(O)c1ccc(-n2c3ccc4ccccc4c3c3c4ccccc4ccc32)cc1": {
+      "HOMO_eV": -5.495,
+      "SA": 2.45,
+      "logP": 5.893
+    },
+    "COc1ccc2c(ccc3c2c2c4ccc(OC)cc4ccc2n3CCCCP(=O)(O)O)c1": {
+      "HOMO_eV": -5.066,
+      "SA": 2.62,
+      "logP": 6.076
+    },
+    "COc1ccc(N(c2ccc(OC)cc2)c2ccc(-c3ccc(CC(C#N)C(=O)O)cc3)cc2)cc1": {
+      "HOMO_eV": -4.779,
+      "SA": 2.76,
+      "logP": 6.607
+    },
+    "O=P(O)(O)c1ccc(-c2ccc(N(c3ccccc3)c3ccccc3)cc2)c2nsnc12": {
+      "HOMO_eV": -5.287,
+      "SA": 2.67,
+      "logP": 5.631
+    },
+    "O=P(O)(O)CCCCCCP(=O)(O)O": {
+      "HOMO_eV": -6.449,
+      "SA": 2.88,
+      "logP": 0.902
+    },
+    "COc1ccc(N(c2ccc(OC)cc2)c2ccc(-c3ccc4c(c3)Sc3cc(-c5ccc(N(c6ccc(OC)cc6)c6ccc(OC)cc6)cc5)ccc3N4CCCCCCP(=O)(O)O)cc2)cc1": {
+      "HOMO_eV": -4.608,
+      "SA": 3.36,
+      "logP": 15.335
+    },
+    "O=P(O)(O)CCCCn1c2ccc(Br)cc2c2c3ccccc3ccc21": {
+      "HOMO_eV": -5.706,
+      "SA": 2.45,
+      "logP": 5.668
+    },
+    "NCC(=O)O": {
+      "HOMO_eV": -6.595,
+      "SA": 2.05,
+      "logP": -0.97
+    },
+    "O=C(O)c1csc(C(=O)O)c1": {
+      "HOMO_eV": -6.603,
+      "SA": 2.2,
+      "logP": 1.145
+    },
+    "CSc1ccc2c(c1)c1cc(SC)ccc1n2CCCCP(=O)(O)O": {
+      "HOMO_eV": -4.928,
+      "SA": 2.71,
+      "logP": 5.196
+    },
+    "COc1ccc2c3ccc(OC)cc3n(CCP(=O)(O)O)c2c1": {
+      "HOMO_eV": -5.133,
+      "SA": 2.39,
+      "logP": 2.989
+    },
+    "O=P(O)(O)CCCCCCn1c2ccccc2c2ccccc21": {
+      "HOMO_eV": -5.528,
+      "SA": 2.17,
+      "logP": 4.533
+    },
+    "O=C(O)CCCn1c2ccccc2c2c1c1c3ccccc3n(CCCC(=O)O)c1c1c3ccccc3n(CCCC(=O)O)c21": {
+      "HOMO_eV": -5.141,
+      "SA": 2.75,
+      "logP": 7.605
+    },
+    "O=C(O)c1ccc(Br)cc1": {
+      "HOMO_eV": -6.554,
+      "SA": 1.34,
+      "logP": 2.147
+    },
+    "NC(=O)NCCC(=O)O": {
+      "HOMO_eV": -6.553,
+      "SA": 1.91,
+      "logP": -0.871
+    },
+    "CCn1c2ccccc2c2cc(OCCCP(=O)(O)O)ccc21": {
+      "HOMO_eV": -5.36,
+      "SA": 2.26,
+      "logP": 3.761
+    },
+    "COc1ccc(N(c2ccc(OC)cc2)c2ccc(-c3ccc4nsnc4c3/C=C(\\C#N)C(=O)O)cc2)cc1": {
+      "HOMO_eV": -5.331,
+      "SA": 2.8,
+      "logP": 6.837
+    },
+    "NCCCCCC(=O)O": {
+      "HOMO_eV": -6.415,
+      "SA": 1.73,
+      "logP": 0.59
+    },
+    "COc1ccc(N(c2ccc(OC)cc2)c2ccc(-c3cc(OCCCCP(=O)(O)O)c(-c4ccc(N(c5ccc(OC)cc5)c5ccc(OC)cc5)cc4)cc3OCCCCP(=O)(O)O)cc2)cc1": {
+      "SA": 3.32,
+      "logP": 12.668
+    },
+    "COc1ccc(-c2ccc3c(c2)c2cc(-c4ccc(OC)cc4OC)ccc2n3-c2ccc(C(=O)O)cc2)c(OC)c1": {
+      "HOMO_eV": -5.255,
+      "SA": 2.42,
+      "logP": 7.85
+    },
+    "O=P(O)(O)CCCCn1c2ccccc2c2c3oc4ccccc4c3ccc21": {
+      "HOMO_eV": -5.402,
+      "SA": 2.52,
+      "logP": 5.652
+    },
+    "O=P(O)(O)CCCCn1c2ccccc2c2cc(-c3ccc4c(c3)c3ccccc3n4CCCCP(=O)(O)O)ccc21": {
+      "HOMO_eV": -5.012,
+      "SA": 2.81,
+      "logP": 7.485
+    },
+    "O=P(O)(O)C(=Cc1ccc(N(c2ccccc2)c2ccccc2)cc1)P(=O)(O)O": {
+      "HOMO_eV": -5.024,
+      "SA": 2.68,
+      "logP": 4.81
+    },
+    "O=P(O)(O)CCCCn1c2ccccc2c2ccc3ccccc3c21": {
+      "HOMO_eV": -5.401,
+      "SA": 2.31,
+      "logP": 4.906
+    },
+    "O=P(O)(O)CCCCn1c2ccc(Br)cc2c2ccc3ccccc3c21": {
+      "HOMO_eV": -5.322,
+      "SA": 2.45,
+      "logP": 5.668
+    },
+    "O=C(O)CCC[P+](c1ccccc1)(c1ccccc1)c1ccccc1.[Br-]": {
+      "HOMO_eV": -5.543,
+      "SA": 2.48,
+      "logP": 0.849
+    },
+    "O=P(O)(O)CCn1c2ccc(-c3ccccc3)cc2c2cc(-c3ccccc3)ccc21": {
+      "HOMO_eV": -5.445,
+      "SA": 2.28,
+      "logP": 6.306
+    },
+    "CSc1ccc(N(c2ccc(SC)cc2)c2ccc(-c3ccc(P(=O)(O)O)s3)cc2)cc1": {
+      "HOMO_eV": -4.894,
+      "SA": 2.84,
+      "logP": 7.132
+    },
+    "NCCCCCCS(=O)(=O)O": {
+      "HOMO_eV": -6.427,
+      "SA": 2.11,
+      "logP": 0.393
+    },
+    "O=C(O)c1cc(-c2ccc(N(c3ccccc3)c3ccccc3)cc2)cc(-c2ccc(N(c3ccccc3)c3ccccc3)cc2)c1": {
+      "HOMO_eV": -5.175,
+      "SA": 2.18,
+      "logP": 11.658
+    },
+    "COc1ccc(-c2ccc(N(c3ccc(-c4ccc(C(=O)O)cc4)cc3)c3ccc(-c4ccc(OC)cc4OC)cc3)cc2)c(OC)c1": {
+      "HOMO_eV": -4.838,
+      "SA": 2.38,
+      "logP": 9.89
+    },
+    "O=P(O)(O)CCCCn1c2ccccc2c2c3ccccc3c3ccccc3c21": {
+      "HOMO_eV": -5.358,
+      "SA": 2.4,
+      "logP": 6.059
+    },
+    "O=P(O)(O)CCc1ccc(N(c2ccccc2)c2ccccc2)cc1": {
+      "HOMO_eV": -4.87,
+      "SA": 2.11,
+      "logP": 4.877
+    },
+    "O=C(O)c1ccnc(-c2cc(C(=O)O)ccn2)c1": {
+      "HOMO_eV": -6.522,
+      "SA": 2.07,
+      "logP": 1.54
+    },
+    "O=P(O)(O)c1ccc(N(c2ccccc2)c2ccccc2)cc1": {
+      "HOMO_eV": -5.361,
+      "SA": 2.14,
+      "logP": 3.959
+    },
+    "CSc1ccc2c(c1)c1c3ccccc3ccc1n2CCCCP(=O)(O)O": {
+      "HOMO_eV": -5.472,
+      "SA": 2.57,
+      "logP": 5.628
+    },
+    "O=P(O)(O)CCCn1c2ccccc2c2ccccc21": {
+      "HOMO_eV": -5.478,
+      "SA": 2.15,
+      "logP": 3.362
+    },
+    "CCOP(=O)(CCCCn1c2ccc(Br)cc2c2cc(Br)ccc21)OCC": {
+      "HOMO_eV": -5.535,
+      "SA": 2.61,
+      "logP": 7.366
+    },
+    "O=P(O)(O)CCCn1c2c(c3ccccc31)-c1c(c3ccccc3n1CCCP(=O)(O)O)-c1c(c3ccccc3n1CCCP(=O)(O)O)-c1c-2c2ccccc2n1CCCP(=O)(O)O": {
+      "HOMO_eV": -5.114,
+      "SA": 3.72,
+      "logP": 8.758
+    },
+    "O=P(O)(O)CCCCn1c2ccccc2c2cc(-c3ccc(-c4ccc5c(c4)c4ccccc4n5CCCCP(=O)(O)O)cc3)ccc21": {
+      "HOMO_eV": -5.048,
+      "SA": 2.83,
+      "logP": 9.152
+    },
+    "CCn1c2ccccc2c2cc(CCP(=O)(O)O)ccc21": {
+      "HOMO_eV": -5.304,
+      "SA": 2.27,
+      "logP": 3.535
+    },
+    "CC1(C)c2ccccc2N(c2ccc(/C=C(/C#N)C(=O)O)c(F)c2)c2ccccc21": {
+      "HOMO_eV": -5.848,
+      "SA": 2.52,
+      "logP": 5.926
+    },
+    "O=P(O)(O)c1ccc(N2c3ccccc3Sc3ccccc32)cc1": {
+      "HOMO_eV": -4.896,
+      "SA": 2.4,
+      "logP": 4.424
+    },
+    "O=P(O)(O)c1ccc(-c2ccc3[nH]c4ccc(-c5ccc(P(=O)(O)O)cc5)cc4c3c2)cc1": {
+      "HOMO_eV": -5.578,
+      "SA": 2.6,
+      "logP": 4.261
+    },
+    "O=P(O)(O)CCCn1c2cc(Br)ccc2c2ccc(Br)cc21": {
+      "HOMO_eV": -5.894,
+      "SA": 2.54,
+      "logP": 4.887
+    },
+    "N#CC(C#N)=Cc1ccc(-c2ccc(N(c3ccc(C(=O)O)cc3)c3ccc(C(=O)O)cc3)cc2)cc1": {
+      "HOMO_eV": -5.58,
+      "SA": 2.45,
+      "logP": 6.65
+    },
+    "COc1ccc2c(c1)c1c3ccccc3ccc1n2CCCCP(=O)(O)O": {
+      "HOMO_eV": -5.117,
+      "SA": 2.39,
+      "logP": 4.914
+    },
+    "CCCCCCOc1c2cc(-c3ccc4c(c3)Oc3ccccc3N4CCCCCCBr)sc2c(OCCCCCC)c2cc(-c3ccc4c(c3)Oc3ccccc3N4CCCCCCBr)sc12": {
+      "SA": 3.81,
+      "logP": 19.766
+    },
+    "N#C/C(=C\\c1ccc(N2c3ccccc3Sc3ccccc32)cc1)P(=O)(O)O": {
+      "HOMO_eV": -4.982,
+      "SA": 2.78,
+      "logP": 5.663
+    },
+    "O=P(O)(O)c1ccc2cc(N3c4ccccc4Sc4ccccc43)ccc2c1": {
+      "HOMO_eV": -4.969,
+      "SA": 2.53,
+      "logP": 5.577
+    },
+    "O=P(O)(O)CCCCCn1c2c(c3ccccc31)-c1c(c3ccccc3n1CCCCCP(=O)(O)O)-c1c(c3ccccc3n1CCCCCP(=O)(O)O)-c1c-2c2ccccc2n1CCCCCP(=O)(O)O": {
+      "HOMO_eV": -5.058,
+      "SA": 3.84,
+      "logP": 11.879
+    },
+    "O=P(O)(O)CCCCc1cc2ccc3cccc4ccc(c1)c2c34": {
+      "HOMO_eV": -5.718,
+      "SA": 2.41,
+      "logP": 5.084
+    },
+    "CC1(C)c2ccccc2-c2ccc3c(c21)c1ccccc1n3CCCCP(=O)(O)O": {
+      "HOMO_eV": -5.289,
+      "SA": 2.67,
+      "logP": 6.059
+    },
+    "O=P(O)(O)CCCCN1c2ccccc2C2(c3ccccc3-c3ccccc32)c2ccccc21": {
+      "HOMO_eV": -5.339,
+      "SA": 2.95,
+      "logP": 6.459
+    },
+    "O=C(O)c1ccc(F)cc1": {
+      "HOMO_eV": -5.876,
+      "SA": 1.21,
+      "logP": 1.524
+    },
+    "O=P(O)(O)CCn1c2ccc(I)cc2c2cc(I)ccc21": {
+      "HOMO_eV": -5.793,
+      "SA": 2.78,
+      "logP": 4.181
+    },
+    "O=P(O)(O)CCCCn1c2ccc(F)cc2c2sc3ccsc3c21": {
+      "HOMO_eV": -5.405,
+      "SA": 3.04,
+      "logP": 5.168
+    },
+    "COCCOc1c(OCCOC)c(-c2ccc(N(c3ccc(OC)cc3)c3ccc(OC)cc3)cc2)c2nsnc2c1-c1ccc(C(=O)O)cc1": {
+      "HOMO_eV": -4.829,
+      "SA": 3.08,
+      "logP": 8.261
+    },
+    "COc1ccc2c(c1)sc1c3ccc(CCCCP(=O)(O)O)cc3sc21": {
+      "HOMO_eV": -5.401,
+      "SA": 2.7,
+      "logP": 5.778
+    },
+    "O=P(O)(O)CCCCn1c2ccccc2c2cc(-c3ccc(-c4ccc5c(c4)c4ccccc4n5CCCCP(=O)(O)O)s3)ccc21": {
+      "HOMO_eV": -4.975,
+      "SA": 3.06,
+      "logP": 9.214
+    },
+    "CC1(C)c2ccccc2-c2cc3c4ccccc4n(CCCCP(=O)(O)O)c3cc21": {
+      "HOMO_eV": -5.352,
+      "SA": 2.6,
+      "logP": 6.059
+    },
+    "O=C(O)c1cc(C(=O)O)cc(-n2c3ccccc3c3ccccc32)c1": {
+      "HOMO_eV": -5.718,
+      "SA": 1.95,
+      "logP": 4.18
+    },
+    "COc1ccc(N(c2ccc(OC)cc2)c2ccc(-c3cc(OCCCCP(=O)(O)O)c(-c4ccc(-n5c6ccccc6c6ccccc65)cc4)cc3OCCCCP(=O)(O)O)cc2)cc1": {
+      "HOMO_eV": -5.053,
+      "SA": 3.42,
+      "logP": 12.278
+    },
+    "O=P(O)(O)CCn1c2ccc(-c3cccs3)cc2c2cc(-c3cccs3)ccc21": {
+      "HOMO_eV": -5.225,
+      "SA": 2.66,
+      "logP": 6.429
+    },
+    "O=C(O)c1cccs1": {
+      "HOMO_eV": -6.634,
+      "SA": 2.0,
+      "logP": 1.446
+    },
+    "CC1(C)c2cc(Br)ccc2N(CCCCP(=O)(O)O)c2ccc(Br)cc21": {
+      "HOMO_eV": -5.535,
+      "SA": 2.64,
+      "logP": 5.947
+    },
+    "O=P(O)(O)CCCCn1c2ccccc2c2c3sc4ccccc4c3c3ccccc3c21": {
+      "HOMO_eV": -5.324,
+      "SA": 2.71,
+      "logP": 7.274
+    },
+    "O=P(O)(O)CCCn1c2ccccc2c2cc3c4ccccc4n(CCCP(=O)(O)O)c3cc21": {
+      "HOMO_eV": -5.169,
+      "SA": 2.87,
+      "logP": 5.038
+    },
+    "O=C(O)c1cc(C(=O)O)cc(-n2c3ccccc3c3c4ccccc4c4ccccc4c32)c1": {
+      "HOMO_eV": -5.604,
+      "SA": 2.29,
+      "logP": 6.487
+    },
+    "O=P(O)(O)CCCCn1c2ccccc2c2c1c1c3ccccc3n(CCCCP(=O)(O)O)c1c1c3ccccc3n(CCCCP(=O)(O)O)c21": {
+      "HOMO_eV": -5.086,
+      "SA": 3.31,
+      "logP": 7.884
+    },
+    "COc1ccc(N(c2ccc(OC)cc2)c2ccc(-c3ccc(-c4ccc(C(=O)O)cc4)c4nsnc34)cc2)cc1": {
+      "HOMO_eV": -4.807,
+      "SA": 2.54,
+      "logP": 8.211
+    },
+    "O=P(O)(O)CCN1c2ccc(Br)cc2[Se]c2cc(Br)ccc21": {
+      "HOMO_eV": -5.293,
+      "SA": 3.32,
+      "logP": 2.496
+    },
+    "O=P(O)(O)CCCCOc1cc(-c2ccc(-n3c4ccccc4c4ccccc43)cc2)c(OCCCCP(=O)(O)O)cc1-c1ccc(-n2c3ccccc3c3ccccc32)cc1": {
+      "HOMO_eV": -5.08,
+      "SA": 3.14,
+      "logP": 11.888
+    },
+    "COc1ccc(N2c3ccccc3Oc3cc(/C=C(\\C#N)P(=O)(O)O)ccc32)cc1": {
+      "HOMO_eV": -5.296,
+      "SA": 2.79,
+      "logP": 5.313
+    },
+    "C[N+](C)(C)CCOP(=O)(O)O": {
+      "HOMO_eV": -6.534,
+      "SA": 3.0,
+      "logP": -0.198
+    },
+    "O=P(O)(O)c1ccc(-c2ccc3ccc4cccc5ccc2c3c45)cc1": {
+      "HOMO_eV": -5.664,
+      "SA": 2.34,
+      "logP": 5.054
+    },
+    "O=P(O)(O)c1ccc(-n2c3ccccc3c3ccccc32)cc1": {
+      "HOMO_eV": -5.795,
+      "SA": 2.13,
+      "logP": 3.587
+    },
+    "Cc1cc2c3cc(C)c(C)cc3n(-c3ccc(P(=O)(O)O)cc3)c2cc1C": {
+      "HOMO_eV": -5.651,
+      "SA": 2.51,
+      "logP": 4.82
+    },
+    "Cc1ccc(C(=O)O)cc1": {
+      "HOMO_eV": -6.649,
+      "SA": 1.16,
+      "logP": 1.693
+    },
+    "O=P(O)(O)CCCCn1c2ccccc2c2sc3ccsc3c21": {
+      "HOMO_eV": -5.355,
+      "SA": 2.92,
+      "logP": 5.029
+    },
+    "COc1ccc2c(c1)c1cc(OC)ccc1n2-c1ccc(/C=C/C=C(\\C#N)C(=O)O)cc1": {
+      "HOMO_eV": -5.099,
+      "SA": 2.5,
+      "logP": 5.349
+    },
+    "O=P(O)(O)CCCC1(CCCP(=O)(O)O)c2cc(Br)ccc2-c2ccc(Br)cc21": {
+      "HOMO_eV": -5.866,
+      "SA": 3.13,
+      "logP": 5.394
+    },
+    "O=P(O)(O)CCCn1c2ccccc2c2c1c1c3ccccc3n(CCCP(=O)(O)O)c1c1c3ccccc3n(CCCP(=O)(O)O)c21": {
+      "HOMO_eV": -5.126,
+      "SA": 3.3,
+      "logP": 6.714
+    },
+    "O=P(O)(O)CCN1c2ccccc2Sc2ccccc21": {
+      "HOMO_eV": -4.965,
+      "SA": 2.42,
+      "logP": 3.467
+    },
+    "O=P(O)(O)CCCn1c2ccccc2c2c3[nH]c4ccccc4c3c3c(c4ccccc4n3CCCP(=O)(O)O)c21": {
+      "HOMO_eV": -5.143,
+      "SA": 3.26,
+      "logP": 6.673
+    },
+    "O=C(C=NN=P(c1ccccc1)(c1ccccc1)c1ccccc1)Cc1ccc([N+](=O)[O-])cc1": {
+      "HOMO_eV": -5.656,
+      "SA": 2.89,
+      "logP": 4.87
+    },
+    "O=C(O)CSC(c1ccccc1)c1ccccc1": {
+      "HOMO_eV": -5.519,
+      "SA": 1.87,
+      "logP": 3.594
+    },
+    "O=P(O)(O)CCCn1c2ccccc2c2cc3ccccc3cc21": {
+      "HOMO_eV": -5.361,
+      "SA": 2.3,
+      "logP": 4.516
+    },
+    "CSc1cccc2c1c1c(SC)cccc1n2CCCCP(=O)(O)O": {
+      "HOMO_eV": -4.955,
+      "SA": 2.92,
+      "logP": 5.196
+    },
+    "N#Cc1ccc2c(c1)Sc1cc(C#N)ccc1N2CCP(=O)(O)O": {
+      "HOMO_eV": -6.453,
+      "SA": 2.95,
+      "logP": 3.21
+    },
+    "COc1ccc(N(c2ccc(/C=C/C(=O)O)cc2)c2ccc(OC)cc2)cc1": {
+      "HOMO_eV": -4.921,
+      "SA": 2.01,
+      "logP": 5.271
+    },
+    "COc1ccc2c(c1)Sc1cc(OC)ccc1N2CCP(=O)(O)O": {
+      "HOMO_eV": -5.106,
+      "SA": 2.58,
+      "logP": 3.484
+    },
+    "Cc1ccc2c(c1)C1(c3ccccc3-c3ccccc31)c1cc(C)ccc1N2CCCCP(=O)(O)O": {
+      "HOMO_eV": -5.222,
+      "SA": 3.11,
+      "logP": 7.076
+    },
+    "COc1ccc2c(c1)c1cc(OC)ccc1n2-c1ccc2c(c1)c1ccccc1n2-c1ccc(C(=O)O)cc1": {
+      "HOMO_eV": -5.216,
+      "SA": 2.36,
+      "logP": 7.596
+    },
+    "CCCCCCOc1c2cc(-c3ccc4c(c3)Oc3ccccc3N4CCCCCC)sc2c(OCCCCCC)c2cc(-c3ccc4c(c3)Oc3ccccc3N4CCCCCC)sc12": {
+      "SA": 3.58,
+      "logP": 19.016
+    },
+    "CC(C)(C)c1ccc(C(C)(C)C)c(N2C(=O)c3ccc4c5c(ccc(c35)C2=O)C(=O)N(CP(=O)(O)O)C4=O)c1": {
+      "HOMO_eV": -5.488,
+      "SA": 3.07,
+      "logP": 4.967
+    },
+    "O=P(O)(O)c1ccc(N2c3ccccc3[Se]c3ccccc32)cc1": {
+      "HOMO_eV": -4.898,
+      "SA": 2.86,
+      "logP": 1.928
+    },
+    "O=P(O)(O)c1ccc(N2c3ccccc3Oc3ccccc32)cc1": {
+      "HOMO_eV": -4.988,
+      "SA": 2.35,
+      "logP": 4.065
+    },
+    "CCOc1ccc(C(c2ccc(OC)cc2)c2ccc3c(c2)C2(c4cc(C(c5ccc(OC)cc5)c5ccc(OC)cc5)ccc4-3)c3cc(C(c4ccc(OC)cc4)c4ccc(OC)cc4)ccc3-c3ccc(C(c4ccc(OC)cc4)c4ccc(OCC(=O)O)cc4)cc32)cc1": {
+      "SA": 5.28,
+      "logP": 18.665
+    },
+    "O=P(O)(O)CCCCn1c2ccc(-c3ccsc3)cc2c2cc(-c3ccsc3)ccc21": {
+      "HOMO_eV": -5.271,
+      "SA": 2.75,
+      "logP": 7.209
+    },
+    "O=P(O)(O)CCC1=CC2=CCc3cccc4c3C2C(=C1)C=C4": {
+      "HOMO_eV": -5.171,
+      "SA": 4.11,
+      "logP": 3.714
+    },
+    "O=C1c2cccc3cccc(c23)C(=O)N1CCP(=O)(O)O": {
+      "HOMO_eV": -5.691,
+      "SA": 2.37,
+      "logP": 1.613
+    },
+    "Cc1ccc(-c2ccc3c(c2)c2cc(-c4ccc(C)s4)ccc2n3-c2ccc(P(=O)(O)O)cc2)s1": {
+      "HOMO_eV": -5.159,
+      "SA": 2.78,
+      "logP": 7.661
+    },
+    "Cc1ccc2c(c1)c1cc(C)ccc1n2-c1cc(-n2c3ccc(C)cc3c3cc(C)ccc32)cc(P(=O)(O)O)c1": {
+      "HOMO_eV": -5.241,
+      "SA": 2.68,
+      "logP": 7.917
+    },
+    "O=P(O)(O)CCCCN1c2ccccc2Sc2nc3ccccc3nc21": {
+      "HOMO_eV": -5.614,
+      "SA": 2.73,
+      "logP": 4.19
+    },
+    "N[C@@H](CCC(=O)N[C@@H](CS)C(=O)NCC(=O)O)C(=O)O": {
+      "HOMO_eV": -6.363,
+      "SA": 3.01,
+      "logP": -2.206
+    },
+    "COc1ccc(-c2ccc3c(c2)c2cc(-c4ccc(OC)c(F)c4)ccc2n3CCCP(=O)(O)O)cc1F": {
+      "HOMO_eV": -5.259,
+      "SA": 2.61,
+      "logP": 6.992
+    },
+    "O=P(O)(O)CCCCn1c2ccc(-c3cccs3)cc2c2cc(-c3cccs3)ccc21": {
+      "HOMO_eV": -5.182,
+      "SA": 2.65,
+      "logP": 7.209
+    },
+    "N#Cc1ccc2c(c1)N(CCCCP(=O)(O)O)c1ccccc1S2": {
+      "HOMO_eV": -5.161,
+      "SA": 2.62,
+      "logP": 4.119
+    },
+    "COc1ccc(N(c2ccc(-c3ccc(/C=C(\\C#N)C(=O)O)cc3)cc2)c2ccc(OC)cc2OC)cc1": {
+      "HOMO_eV": -4.832,
+      "SA": 2.46,
+      "logP": 6.841
+    },
+    "[Br-].[Br-].[NH3+]c1ccc2c(c1)C(CCCCP(=O)(O)O)c1cc([NH3+])ccc1-2": {
+      "HOMO_eV": -5.91,
+      "SA": 4.23,
+      "logP": -4.098
+    },
+    "COc1ccc(N(c2ccc(OC)cc2)c2ccc(-c3ccc4c(-c5c(OCCCP(=O)(O)O)ccc6cc(-c7ccc(N(c8ccc(OC)cc8)c8ccc(OC)cc8)cc7)ccc56)c(OCCCP(=O)(O)O)ccc4c3)cc2)cc1": {
+      "SA": 3.74,
+      "logP": 15.861
+    },
+    "O=P(O)(O)CCCn1c2c3ccccc3c3ccccc3c2c2c3ccccc3c3ccccc3c21": {
+      "HOMO_eV": -5.344,
+      "SA": 2.55,
+      "logP": 7.975
+    },
+    "C=CCc1cc2c(c3ccccc13)c1c3ccccc3c(CC=C)cc1n2CCCCP(=O)(O)O": {
+      "HOMO_eV": -4.902,
+      "SA": 3.04,
+      "logP": 7.516
+    },
+    "[2H]c1c([2H])c([2H])c2c(c1[2H])c1c([2H])c([2H])c([2H])c([2H])c1n2CCCCP(=O)(O)O": {
+      "HOMO_eV": -6.063,
+      "SA": 6.18,
+      "logP": 3.752
+    },
+    "O=P(O)(O)CCCn1c2ccc(F)cc2c2cc3c4cc(F)ccc4n(CCCP(=O)(O)O)c3cc21": {
+      "HOMO_eV": -5.266,
+      "SA": 3.04,
+      "logP": 5.316
+    },
+    "O=P(O)(O)CCCCn1c2ccccc2c2cc(-c3ccc4c(c3)OCCOCCOCCOCCO4)ccc21": {
+      "HOMO_eV": -5.282,
+      "SA": 3.28,
+      "logP": 5.24
+    },
+    "Cn1c(=S)n(C)c2ccccc21": {
+      "HOMO_eV": -6.247,
+      "SA": 2.17,
+      "logP": 2.246
+    },
+    "O=C(O)c1ccc(N2c3ccccc3Oc3ccccc32)cc1": {
+      "HOMO_eV": -4.926,
+      "SA": 1.89,
+      "logP": 4.96
+    },
+    "Nc1nccc(C(=O)O)n1": {
+      "HOMO_eV": -6.684,
+      "SA": 2.23,
+      "logP": -0.243
+    },
+    "COc1cccc(-c2ccc3c(c2)c2cc(-c4cccc(OC)c4)ccc2n3CCP(=O)(O)O)c1": {
+      "HOMO_eV": -5.51,
+      "SA": 2.46,
+      "logP": 6.323
+    },
+    "O=P(O)(O)CCCCn1c2ccc(-c3ccc(Cl)cc3)cc2c2cc(-c3ccc(Cl)cc3)ccc21": {
+      "HOMO_eV": -5.607,
+      "SA": 2.42,
+      "logP": 8.393
+    },
+    "O=P(O)(O)c1ccc(N2c3ccccc3Sc3ccccc32)c2ccccc12": {
+      "HOMO_eV": -4.926,
+      "SA": 2.52,
+      "logP": 5.577
+    },
+    "COc1ccc(N(c2ccc(OC)cc2)c2ccc(-c3ccc(P(=O)(O)O)c4nsnc34)cc2)cc1": {
+      "HOMO_eV": -5.142,
+      "SA": 2.75,
+      "logP": 5.648
+    },
+    "O=C(O)c1ccc(S)cc1": {
+      "HOMO_eV": -6.188,
+      "SA": 1.96,
+      "logP": 1.673
+    },
+    "CSc1ccc(N(c2ccc(SC)cc2)c2ccc(P(=O)(O)O)cc2)cc1": {
+      "HOMO_eV": -4.932,
+      "SA": 2.56,
+      "logP": 5.403
+    },
+    "O=P(O)(O)CCCCN1c2ccc(Cl)cc2Sc2cc(Cl)ccc21": {
+      "HOMO_eV": -5.181,
+      "SA": 2.6,
+      "logP": 5.554
+    },
+    "Cc1ccc(N(c2ccc(C)cc2)c2ccc(P(=O)(O)O)cc2)cc1": {
+      "HOMO_eV": -5.382,
+      "SA": 2.2,
+      "logP": 4.576
+    },
+    "COc1ccc(N(c2ccc(OC)cc2)c2ccc(-c3ccc4c(c3)Sc3cc(-c5ccc(N(c6ccc(OC)cc6)c6ccc(OC)cc6)cc5)ccc3N4CCCCCCC(=O)O)cc2)cc1": {
+      "HOMO_eV": -4.746,
+      "SA": 3.22,
+      "logP": 15.632
+    },
+    "N#CC(C#N)=Cc1ccc(-c2cc3nc(-c4ccccc4)c(-c4ccccc4)nc3cc2-c2ccc(C=C(C#N)C#N)s2)s1": {
+      "HOMO_eV": -5.419,
+      "SA": 3.28,
+      "logP": 9.282
+    },
+    "CCO[Si](CCCN)(OCC)OCC": {
+      "HOMO_eV": -5.376,
+      "SA": 2.81,
+      "logP": 1.384
+    },
+    "COc1ccc(N(c2ccc(OC)cc2)c2ccc(-c3ccc(-c4cc(C(=O)[O-])c(-c5ccc(-c6ccc(N(c7ccc(OC)cc7)c7ccc(OC)cc7)cc6)s5)cc4C(=O)[O-])s3)cc2)cc1.C[NH3+].C[NH3+]": {
+      "HOMO_eV": -4.763,
+      "SA": 3.68,
+      "logP": 9.895
+    },
+    "C=CCOc1cccc2c1c1ccccc1n2CCCP(=O)(O)O": {
+      "HOMO_eV": -5.628,
+      "SA": 2.56,
+      "logP": 3.927
+    },
+    "CC1(C)C(/C=C(\\C#N)P(=O)(O)O)=Cc2ccc3[nH]c4ccccc4c3c21": {
+      "HOMO_eV": -6.226,
+      "SA": 3.46,
+      "logP": 4.581
+    },
+    "O=C1c2ccccc2C(=O)c2cc(OCCCP(=O)(O)O)ccc21": {
+      "HOMO_eV": -5.594,
+      "SA": 2.28,
+      "logP": 2.409
+    },
+    "COc1ccc(N(c2ccc(OC)cc2)c2ccc(P(=O)(O)O)cc2)cc1": {
+      "HOMO_eV": -4.888,
+      "SA": 2.23,
+      "logP": 3.977
+    },
+    "N#Cc1ccc2c3c(cccc13)C(=O)N(CCP(=O)(O)O)C2=O": {
+      "HOMO_eV": -6.275,
+      "SA": 2.63,
+      "logP": 1.485
+    },
+    "N#CC(=Cc1ccc(-c2ccc(N(c3ccccc3)c3ccccc3)cc2)cc1)C(=O)O": {
+      "HOMO_eV": -5.287,
+      "SA": 2.18,
+      "logP": 6.815
+    },
+    "O=P(O)(O)CCCCn1c2ccc(-c3ccccc3Cl)cc2c2cc(-c3ccccc3Cl)ccc21": {
+      "HOMO_eV": -5.389,
+      "SA": 2.49,
+      "logP": 8.393
+    },
+    "CC1(C)c2ccccc2-c2cc3c(cc21)c1ccccc1n3-c1ccc(P(=O)(O)O)cc1": {
+      "HOMO_eV": -5.699,
+      "SA": 2.6,
+      "logP": 5.893
+    },
+    "COc1ccc2ccc3c(/C=C/C(=O)O)ccc4ccc1c2c43": {
+      "HOMO_eV": -5.342,
+      "SA": 2.23,
+      "logP": 4.69
+    },
+    "O=C1CSC(=S)N1CCCP(=O)(O)O": {
+      "HOMO_eV": -6.658,
+      "SA": 3.06,
+      "logP": 0.414
+    },
+    "Cc1ccc(N(c2ccc(C)cc2)c2ccc3c(c2)c2cc(N(c4ccc(C)cc4)c4ccc(C)cc4)ccc2n3-c2ccc(-c3ccc(C(=O)O)cc3)cc2)cc1": {
+      "HOMO_eV": -4.693,
+      "SA": 2.74,
+      "logP": 14.322
+    },
+    "O=C(O)c1ccc(-c2ccc(-n3c4ccc(-c5ccccc5)cc4c4cc(-c5ccccc5)ccc43)cc2)cc1": {
+      "HOMO_eV": -5.295,
+      "SA": 2.05,
+      "logP": 9.483
+    },
+    "O=C(O)c1ccc(-c2ccc(-n3c4ccc(-c5cccs5)cc4c4cc(-c5cccs5)ccc43)cc2)cc1": {
+      "HOMO_eV": -5.23,
+      "SA": 2.42,
+      "logP": 9.606
+    },
+    "O=C(O)c1ccc(-c2ccc(-n3c4ccc(-c5ccc(-c6cccs6)cc5)cc4c4cc(-c5ccc(-c6cccs6)cc5)ccc43)cc2)cc1": {
+      "HOMO_eV": -4.952,
+      "SA": 2.56,
+      "logP": 12.94
+    },
+    "O=C(O)c1ccc(-c2ccc(-n3c4ccc(-c5ccc(CO)cc5)cc4c4cc(-c5ccc(CO)cc5)ccc43)cc2)cc1": {
+      "HOMO_eV": -4.825,
+      "SA": 2.31,
+      "logP": 8.468
+    },
+    "O=C(O)c1ccc(-c2ccc(-n3c4ccccc4c4ccccc43)cc2)cc1": {
+      "HOMO_eV": -5.583,
+      "SA": 1.78,
+      "logP": 6.149
+    },
+    "O=P(O)(O)CCOc1cc(-c2ccc(Br)s2)c(OCCP(=O)(O)O)cc1-c1ccc(Br)s1": {
+      "HOMO_eV": -5.586,
+      "SA": 3.27,
+      "logP": 5.782
+    },
+    "N#CC(=Cc1ccc(N(c2ccccc2)c2ccccc2)cc1)C(=O)O": {
+      "HOMO_eV": -5.62,
+      "SA": 2.1,
+      "logP": 5.148
+    },
+    "COc1ccc2c(c1)c1ccc(OC)cc1n2-c1ccc(C=C(C#N)C(=O)O)cc1": {
+      "HOMO_eV": -5.477,
+      "SA": 2.31,
+      "logP": 4.792
+    },
+    "COCCOCCOc1c(OCCOCCOC)c(-c2ccc(N(c3ccc(OC)cc3)c3ccc(OC)cc3)cc2)c2nsnc2c1-c1ccc(C(=O)O)cc1": {
+      "HOMO_eV": -4.822,
+      "SA": 3.28,
+      "logP": 8.294
+    },
+    "COc1ccc(N(c2ccc(/C=C(\\C#N)C(=O)O)cc2)c2ccc(OC)cc2)cc1": {
+      "HOMO_eV": -5.252,
+      "SA": 2.21,
+      "logP": 5.165
+    },
+    "COc1ccc2c(c1)c1cc(OC)ccc1n2-c1ccc(CC(P(=O)(O)O)P(=O)(O)O)cc1": {
+      "HOMO_eV": -4.957,
+      "SA": 2.62,
+      "logP": 4.025
+    },
+    "COc1cc2c3cc(OC)c(OC)cc3n(-c3ccc(P(=O)(O)O)cc3)c2cc1OC": {
+      "HOMO_eV": -5.065,
+      "SA": 2.49,
+      "logP": 3.621
+    },
+    "c1ccc2c(c1)ccc1[nH]c3ccc4ccccc4c3c12": {
+      "HOMO_eV": -5.591,
+      "SA": 1.89,
+      "logP": 5.628
+    },
+    "O=C(O)CCCCCCCCCCCCCCCS": {
+      "HOMO_eV": -5.591,
+      "SA": 2.0,
+      "logP": 5.462
+    },
+    "O=P(O)(O)CCCCN1c2ccccc2C2C=c3c(n(CCCCP(=O)(O)O)c4ccccc34)=CC21": {
+      "HOMO_eV": -4.728,
+      "SA": 4.18,
+      "logP": 3.104
+    },
+    "O=C(O)c1ccc(C(c2ccc(C(=O)O)cc2)(c2ccc(C(=O)O)cc2)c2ccc(C(=O)O)cc2)cc1": {
+      "HOMO_eV": -6.156,
+      "SA": 1.83,
+      "logP": 4.862
+    },
+    "C[N+](C)(C)CCCCCCC1(CCCCCC[N+](C)(C)C)c2cc(-c3ccc4c(c3)c3ccccc3n4CCCCP(=O)(OO)OO)ccc2-c2ccc(-c3ccc4c(c3)c3ccccc3n4CCCCP(=O)(OO)OO)cc21.[Br-].[Br-]": {
+      "SA": 4.58,
+      "logP": 10.729
+    },
+    "O=P(O)(O)CCCCn1c2ccc(Br)cc2c2cc3c(cc21)c1cc(Br)ccc1n3CCCCP(=O)(O)O": {
+      "HOMO_eV": -5.095,
+      "SA": 3.06,
+      "logP": 7.343
+    },
+    "O=P(O)(O)CCCCn1c2ccc(Br)cc2c2cc3c4cc(Br)ccc4n(CCCCP(=O)(O)O)c3cc21": {
+      "HOMO_eV": -5.378,
+      "SA": 3.08,
+      "logP": 7.343
+    },
+    "O=P(O)(O)CCCCCn1c2ccccc2c2ccc3c4ccccc4n(CCCCCP(=O)(O)O)c3c21": {
+      "HOMO_eV": -5.237,
+      "SA": 2.87,
+      "logP": 6.598
+    },
+    "O=C(O)CCn1c2ccccc2c2ccccc21": {
+      "HOMO_eV": -5.655,
+      "SA": 1.69,
+      "logP": 3.269
+    },
+    "NCP(=O)(O)O": {
+      "HOMO_eV": -6.539,
+      "SA": 3.26,
+      "logP": -0.92
+    },
+    "O=C(O)c1ccc(-n2c3ccccc3c3c4ccccc4c4ccccc4c32)cc1": {
+      "HOMO_eV": -5.553,
+      "SA": 2.05,
+      "logP": 6.788
+    },
+    "O=C1c2ccccc2C(=O)N1CCCP(=O)(O)O": {
+      "HOMO_eV": -5.551,
+      "SA": 2.21,
+      "logP": 0.85
+    },
+    "O=P(O)(O)CCCn1nnc2ccccc21": {
+      "HOMO_eV": -6.74,
+      "SA": 2.43,
+      "logP": 0.999
+    },
+    "O=P(O)(O)CCN1c2ccc(Br)cc2Oc2cc(Br)ccc21": {
+      "HOMO_eV": -5.208,
+      "SA": 2.72,
+      "logP": 4.633
+    },
+    "O=P(O)(O)CCCCn1c2ccc(Br)cc2c2cc(Br)ccc21": {
+      "HOMO_eV": -5.626,
+      "SA": 2.47,
+      "logP": 5.277
+    },
+    "COc1ccc(N(c2ccc(-c3ccc(/C=C(/C#N)C(=O)O)cc3)cc2)c2ccc(OC)cc2OC)c(OC)c1": {
+      "HOMO_eV": -5.198,
+      "SA": 2.6,
+      "logP": 6.849
+    },
+    "O=S(=O)(O)c1ccc(Cl)cc1": {
+      "HOMO_eV": -6.372,
+      "SA": 1.55,
+      "logP": 1.587
+    },
+    "O=P(O)(O)CCCCn1c2cccc3ssc4cccc1c4c32": {
+      "HOMO_eV": -5.246,
+      "SA": 3.13,
+      "logP": 5.029
+    },
+    "COc1ccc2c(c1)c1cc(OC)ccc1n2-c1ccc(/C=C(/C#N)C(=O)O)cc1": {
+      "HOMO_eV": -5.275,
+      "SA": 2.29,
+      "logP": 4.792
+    },
+    "COc1ccc2c(c1)c1cc(OC)ccc1n2-c1ccc(-c2ccc(/C=C(/C#N)C(=O)O)cc2)cc1": {
+      "HOMO_eV": -5.215,
+      "SA": 2.37,
+      "logP": 6.459
+    },
+    "O=P(O)(O)CCCCn1c2ccccc2c2c1c1ccccc1n2CCCCP(=O)(O)O": {
+      "HOMO_eV": -5.018,
+      "SA": 2.89,
+      "logP": 4.665
+    },
+    "COc1cc(OC)cc(-c2ccc3c(c2)c2cc(-c4cc(OC)cc(OC)c4)ccc2n3-c2ccc(P(=O)(O)O)cc2)c1": {
+      "HOMO_eV": -5.543,
+      "SA": 2.69,
+      "logP": 6.955
+    },
+    "O=P(O)(O)CCn1c2ccccc2c2ccc3c4ccccc4n(CCP(=O)(O)O)c3c21": {
+      "HOMO_eV": -5.384,
+      "SA": 2.9,
+      "logP": 4.258
+    },
+    "COc1ccc2c(c1)c1cc(F)ccc1n2CCCCP(=O)(O)O": {
+      "HOMO_eV": -5.206,
+      "SA": 2.35,
+      "logP": 3.9
+    },
+    "O=P(O)(O)CCCn1c2ccccc2c2cc3c(cc21)c1ccccc1n3CCCP(=O)(O)O": {
+      "HOMO_eV": -5.137,
+      "SA": 2.85,
+      "logP": 5.038
+    },
+    "O=P(O)(O)CCCn1c2ccccc2c2ccc3c4ccccc4n(CCCP(=O)(O)O)c3c21": {
+      "HOMO_eV": -5.132,
+      "SA": 2.87,
+      "logP": 5.038
+    },
+    "COc1ccc(N(c2ccc(OC)cc2)c2ccc(-c3c(OC)c(OC)c(-c4ccc(C(=O)O)cc4)c4nsnc34)cc2)cc1": {
+      "HOMO_eV": -4.831,
+      "SA": 2.78,
+      "logP": 8.228
+    },
+    "O=C(O)c1ccc(N2c3ccccc3Oc3ccccc32)cc1F": {
+      "HOMO_eV": -5.051,
+      "SA": 2.08,
+      "logP": 5.099
+    },
+    "O=C(O)c1ccc(N2c3ccccc3Oc3ccccc32)c(F)c1": {
+      "HOMO_eV": -5.02,
+      "SA": 2.06,
+      "logP": 5.099
+    },
+    "COc1ccc(N(c2ccc(OC)cc2)c2ccc(-c3ccc(/C=C(\\C#N)P(=O)(O)O)[se]3)cc2)cc1": {
+      "HOMO_eV": -4.938,
+      "SA": 3.17,
+      "logP": 5.94
+    },
+    "O=P(O)(O)c1ccc(-n2c3ccc(-c4cccs4)cc3c3cc(-c4cccs4)ccc32)cc1": {
+      "HOMO_eV": -5.347,
+      "SA": 2.65,
+      "logP": 7.044
+    },
+    "COc1ccc(N(c2ccc(OC)cc2)c2ccc(-c3ccc4c(c3)Sc3cc(-c5ccc(N(c6ccc(OC)cc6)c6ccc(OC)cc6)cc5)ccc3N4CCCCCCS(=O)(=O)O)cc2)cc1": {
+      "HOMO_eV": -4.748,
+      "SA": 3.3,
+      "logP": 15.045
+    },
+    "COc1ccc(N(c2ccc(OC)cc2)c2ccc(-c3ccc4c(c3)Sc3cc(-c5ccc(N(c6ccc(OC)cc6)c6ccc(OC)cc6)cc5)ccc3N4C)cc2)cc1": {
+      "HOMO_eV": -4.775,
+      "SA": 2.77,
+      "logP": 14.227
+    },
+    "N#C/C(=C/c1ccc(-n2c3ccccc3c3c4sc5ccccc5c4ccc32)cc1)P(=O)(O)O": {
+      "HOMO_eV": -5.753,
+      "SA": 2.9,
+      "logP": 7.194
+    },
+    "N#C/C(=C/c1ccc(-n2c3ccccc3c3c4oc5ccccc5c4ccc32)cc1)P(=O)(O)O": {
+      "HOMO_eV": -5.774,
+      "SA": 2.86,
+      "logP": 6.725
+    },
+    "O=P(O)(O)CCCCn1c2ccc(-c3cccc(Cl)c3)cc2c2cc(-c3cccc(Cl)c3)ccc21": {
+      "HOMO_eV": -5.597,
+      "SA": 2.49,
+      "logP": 8.393
+    },
+    "O=C(O)CN1C(=O)/C(=C/c2ccc(-c3ccc(N(c4ccccc4)c4ccccc4)cc3)cc2)SC1=S": {
+      "HOMO_eV": -5.268,
+      "SA": 2.36,
+      "logP": 7.109
+    },
+    "O=C(O)CN1C(=O)/C(=C/c2ccc(N(c3ccccc3)c3ccccc3)cc2)SC1=S": {
+      "HOMO_eV": -5.527,
+      "SA": 2.26,
+      "logP": 5.442
+    },
+    "CSc1ccc(C(=O)O)cc1": {
+      "HOMO_eV": -6.564,
+      "SA": 1.59,
+      "logP": 2.107
+    },
+    "CSc1ccc2c(c1)c1cc(SC)ccc1n2CCP(=O)(O)O": {
+      "HOMO_eV": -4.992,
+      "SA": 2.76,
+      "logP": 4.416
+    },
+    "COc1ccc2c(c1)c1cc(OC)ccc1n2-c1ccc(CC(C(=O)O)P(=O)(O)O)cc1": {
+      "HOMO_eV": -5.089,
+      "SA": 2.92,
+      "logP": 3.974
+    },
+    "COc1ccc2c(c1)c1cc(OC)ccc1n2-c1ccc(CCP(=O)(O)O)cc1": {
+      "HOMO_eV": -5.051,
+      "SA": 2.3,
+      "logP": 4.521
+    },
+    "COc1ccc2c(ccc3c2c2c4ccc(OC)cc4ccc2n3-c2ccc(P(=O)(O)O)cc2)c1": {
+      "HOMO_eV": -5.387,
+      "SA": 2.62,
+      "logP": 5.91
+    },
+    "Cc1cc2c3cc(C)c(C)cc3n(-c3cccc(P(=O)(O)O)c3)c2cc1C": {
+      "HOMO_eV": -5.525,
+      "SA": 2.58,
+      "logP": 4.82
+    },
+    "COc1ccc(N(c2ccc(OC)cc2)c2ccc(-c3c(F)c(F)c4nsnc4c3-c3ccc(C(=O)O)cc3)cc2)cc1": {
+      "HOMO_eV": -5.389,
+      "SA": 2.79,
+      "logP": 8.489
+    },
+    "COc1ccc2c3ccc(OC)cc3n(-c3ccc(P(=O)(O)O)cc3)c2c1": {
+      "HOMO_eV": -5.305,
+      "SA": 2.35,
+      "logP": 3.604
+    },
+    "COc1ccc2c(c1)c1cc(OC)ccc1n2-c1ccc(C(=O)O)cc1": {
+      "HOMO_eV": -5.174,
+      "SA": 1.89,
+      "logP": 4.499
+    },
+    "COc1ccc(N(c2ccc(OC)cc2)c2ccc(-c3cc(-c4ccc(/C=C(/C#N)P(=O)(O)O)s4)sc3-c3ccc(N(c4ccc(OC)cc4)c4ccc(OC)cc4)cc3)cc2)cc1": {
+      "HOMO_eV": -4.94,
+      "SA": 3.52,
+      "logP": 13.827
+    },
+    "O=P(O)(O)c1ccc(I)cc1": {
+      "HOMO_eV": -6.674,
+      "SA": 2.65,
+      "logP": 1.094
+    },
+    "O=P(O)(O)CCn1c2ccc(F)cc2c2cc(F)ccc21": {
+      "HOMO_eV": -5.758,
+      "SA": 2.43,
+      "logP": 3.25
+    },
+    "CCCCCCCc1cc(-c2sc(-c3ccc(C(=O)O)cc3)cc2CCCCCCC)sc1-c1cc(F)c(F)c(F)c1": {
+      "HOMO_eV": -5.012,
+      "SA": 2.89,
+      "logP": 11.952
+    },
+    "O=P(O)(O)CCc1ccc2ccc3cccc4ccc1c2c34": {
+      "HOMO_eV": -5.428,
+      "SA": 2.41,
+      "logP": 4.304
+    },
+    "COc1ccc(-c2ccc3c4c(cccc24)C(=O)N(CCP(=O)(O)O)C3=O)cc1": {
+      "HOMO_eV": -5.192,
+      "SA": 2.39,
+      "logP": 3.289
+    },
+    "O=C(O)c1ccc([N+](=O)[O-])cc1": {
+      "HOMO_eV": -6.4,
+      "SA": 1.49,
+      "logP": 1.293
+    },
+    "O=C(O)CN1C(=O)/C(=C/c2c3ccccc3c(-c3ccc(N(c4ccccc4)c4ccccc4)cc3)c3ccccc23)SC1=S": {
+      "HOMO_eV": -5.24,
+      "SA": 2.68,
+      "logP": 9.416
+    },
+    "O=C1NC(=S)S/C1=C\\c1ccc(-c2ccc(N(c3ccccc3)c3ccccc3)cc2)cc1": {
+      "HOMO_eV": -5.327,
+      "SA": 2.3,
+      "logP": 7.312
+    },
+    "O=P(O)(O)CCn1c2ccc3ccccc3c2c2c3ccccc3c(Br)cc21": {
+      "HOMO_eV": -5.46,
+      "SA": 2.62,
+      "logP": 6.041
+    },
+    "O=P(O)(O)CCCCn1c2ccc3ccccc3c2c2c3ccccc3c(Br)cc21": {
+      "HOMO_eV": -5.383,
+      "SA": 2.61,
+      "logP": 6.821
+    },
+    "CCOP(=O)(CCn1c2ccc(-c3ccccc3)cc2c2cc(-c3ccccc3)ccc21)OCC": {
+      "HOMO_eV": -5.274,
+      "SA": 2.47,
+      "logP": 8.395
+    },
+    "[Br-].[Br-].[NH3+]CC[NH3+]": {
+      "HOMO_eV": -6.568,
+      "SA": 7.99,
+      "logP": -8.522
+    },
+    "O=P(O)(O)CCCn1c2cc(Br)ccc2c2c3ccccc3c(Br)cc21": {
+      "HOMO_eV": -5.548,
+      "SA": 2.66,
+      "logP": 6.041
+    },
+    "CC1(C)c2ccccc2N(CCP(=O)(O)O)c2ccccc21": {
+      "HOMO_eV": -5.41,
+      "SA": 2.4,
+      "logP": 3.642
+    },
+    "O=P(O)(O)CCc1ccc2ccccc2c1": {
+      "HOMO_eV": -5.667,
+      "SA": 2.05,
+      "logP": 2.56
+    },
+    "O=P(O)(O)CCCc1ccc2c(c1)sc1c3ccccc3sc21": {
+      "HOMO_eV": -5.61,
+      "SA": 2.64,
+      "logP": 5.38
+    },
+    "CC1(C)c2ccccc2N(CCCCP(=O)(O)O)c2ccccc21": {
+      "HOMO_eV": -5.391,
+      "SA": 2.37,
+      "logP": 4.422
+    },
+    "O=P(O)(O)CCCCN1c2ccccc2C(c2ccccc2)(c2ccccc2)c2ccccc21": {
+      "HOMO_eV": -5.321,
+      "SA": 2.47,
+      "logP": 6.479
+    },
+    "O=P(O)(O)CCCn1c2ccccc2c2cc(-c3ccc(N(c4ccccc4)c4ccccc4)cc3)ccc21": {
+      "HOMO_eV": -4.914,
+      "SA": 2.51,
+      "logP": 8.499
+    },
+    "N#CCC(=O)O": {
+      "HOMO_eV": -6.458,
+      "SA": 2.91,
+      "logP": -0.015
+    },
+    "O=C(O)Cn1c2ccccc2c2ccccc21": {
+      "HOMO_eV": -5.677,
+      "SA": 1.66,
+      "logP": 2.879
+    },
+    "O=P(O)(O)CCCn1c2ccc3ccccc3c2c2c3ccccc3ccc21": {
+      "HOMO_eV": -5.383,
+      "SA": 2.44,
+      "logP": 5.669
+    },
+    "Nc1ccc(C(=O)O)cc1": {
+      "HOMO_eV": -6.658,
+      "SA": 1.44,
+      "logP": 0.967
+    },
+    "NCCc1ccc(C(=O)O)cc1": {
+      "HOMO_eV": -6.591,
+      "SA": 1.51,
+      "logP": 0.886
+    },
+    "NCc1ccc(C(=O)O)cc1": {
+      "HOMO_eV": -6.629,
+      "SA": 1.46,
+      "logP": 0.844
+    },
+    "O=C(O)c1ccc(-n2c3ccccc3c3ccc4ccccc4c32)cc1": {
+      "HOMO_eV": -5.616,
+      "SA": 1.9,
+      "logP": 5.635
+    },
+    "O=P(O)(O)CCCn1c2cc(Br)ccc2c2c3ccccc3ccc21": {
+      "HOMO_eV": -5.438,
+      "SA": 2.48,
+      "logP": 5.278
+    },
+    "O=P(O)(O)CCn1c2ccc(Cl)cc2c2cc(Cl)ccc21": {
+      "HOMO_eV": -5.772,
+      "SA": 2.4,
+      "logP": 4.279
+    },
+    "CC1(C)c2ccccc2N(c2cc(F)c(/C=C(\\C#N)C(=O)O)c(F)c2)c2ccccc21": {
+      "HOMO_eV": -5.8,
+      "SA": 2.68,
+      "logP": 6.065
+    },
+    "O=C(O)c1cc(F)nc(F)c1": {
+      "HOMO_eV": -6.22,
+      "SA": 2.41,
+      "logP": 1.058
+    },
+    "O=C(O)/C=C/c1ccc2ccc3cccc4ccc1c2c34": {
+      "HOMO_eV": -5.72,
+      "SA": 2.14,
+      "logP": 4.682
+    },
+    "O=C(O)/C=C/c1ccc2ccc3cccc4c(Br)cc1c2c34": {
+      "HOMO_eV": -5.757,
+      "SA": 2.36,
+      "logP": 5.444
+    },
+    "Cc1ccc2ccc3ccc(/C=C/C(=O)O)c4ccc1c2c34": {
+      "HOMO_eV": -5.659,
+      "SA": 2.24,
+      "logP": 4.99
+    },
+    "Cc1ccc(N2c3ccccc3Oc3cc(/C=C(\\C#N)P(=O)(O)O)ccc32)cc1": {
+      "HOMO_eV": -5.398,
+      "SA": 2.81,
+      "logP": 5.613
+    },
+    "O=P(O)(O)CCn1c2ccc(-c3ccsc3)cc2c2cc(-c3ccsc3)ccc21": {
+      "HOMO_eV": -5.38,
+      "SA": 2.77,
+      "logP": 6.429
+    },
+    "O=P(O)(O)CCCn1c2ccc(-c3ccsc3)cc2c2cc(-c3ccsc3)ccc21": {
+      "HOMO_eV": -5.239,
+      "SA": 2.75,
+      "logP": 6.819
+    },
+    "CCO[Si](CCCSSCC[Si](OCC)(OCC)OCC)(OCC)OCC": {
+      "HOMO_eV": -5.535,
+      "SA": 3.34,
+      "logP": 4.855
+    },
+    "N#Cc1ccc(N(c2ccc(C#N)cc2)c2ccc(P(=O)(O)O)cc2)cc1": {
+      "HOMO_eV": -6.269,
+      "SA": 2.53,
+      "logP": 3.703
+    },
+    "CCOP(=O)(OCC)/C(C#N)=C/c1ccc(-c2ccc(N(c3ccc(OC)cc3)c3ccc(OC)cc3)cc2)[se]1": {
+      "HOMO_eV": -4.905,
+      "SA": 3.27,
+      "logP": 8.028
+    },
+    "NCCc1ccc(O)c(O)c1": {
+      "HOMO_eV": -6.52,
+      "SA": 1.95,
+      "logP": 0.599
+    },
+    "COc1ccccc1-c1ccc2c(c1)c1cc(-c3ccccc3OC)ccc1n2CCP(=O)(O)O": {
+      "HOMO_eV": -5.348,
+      "SA": 2.47,
+      "logP": 6.323
+    },
+    "COc1ccc(-c2ccc3c(c2)c2cc(-c4ccc(OC)cc4)ccc2n3CCP(=O)(O)O)cc1": {
+      "HOMO_eV": -5.278,
+      "SA": 2.4,
+      "logP": 6.323
+    },
+    "CC(C)(C)c1ccc2c(c1)c1ccc(C(C)(C)C)cc1n2CCCCP(=O)(O)O": {
+      "HOMO_eV": -5.492,
+      "SA": 2.62,
+      "logP": 6.347
+    }
+  }
+}

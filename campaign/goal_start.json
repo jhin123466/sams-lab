@@ -1,0 +1,25 @@
+{
+  "_note": "v2.1 物理基线（ADR-0001/0003/0008/0009）：HOMO 先中（紧窗 [VBM+0.01, VBM+0.10] eV）再谈偶极/logP/SA，GFN2-xTB 唯一几何上的标量 MACE ft821 偶极。",
+  "perovskite_vbm": -5.65,
+  "homo_plateau": [0.01, 0.10],
+  "homo_sigma_deep": 0.08,
+  "homo_sigma_shallow": 0.12,
+  "homo_frame": "FT_821",
+  "homo_cal_mode": "off",
+
+  "dipole_source": "xtb",
+  "dipole_window": [2.0, 4.0],
+  "dipole_mode": "gate",
+  "dipole_out_factor": 0.3,
+  "dipole_cal": {"xtb": [1.0, 0.0]},
+
+  "logp_window": [2.0, 4.5],
+  "logp_margin": 2.0,
+
+  "sa_easy": 2.5,
+  "sa_hard": 5.0,
+  "novelty_ref": 0.85,
+  "novelty_floor": 0.75,
+
+  "screen": {"min_confidence": 0.65, "keep_codes": ["OK"]}
+}

@@ -1,0 +1,6 @@
+O=P(O)(O)CCCCn1c2ccc(-c3ccc4ccccc4c3)cc2c2cc(-c3ccc4ccccc4c3)ccc21
+O=P(O)(O)CCCCn1c2ccc(-c3ccc(-c4ccccc4)cc3)cc2c2cc(-c3ccc(-c4ccccc4)cc3)ccc21
+O=P(O)(O)CCCCn1c2ccc(-c3cccs3)cc2c2cc(-c3cccs3)ccc21
+O=P(O)(O)CCCCn1c2ccc(-c3cc4ccccc4s3)cc2c2cc(-c3cc4ccccc4s3)ccc21
+O=P(O)(O)CCCCn1c2ccc(-c3cc4ccccc4o3)cc2c2cc(-c3cc4ccccc4o3)ccc21
+O=P(O)(O)CCCCn1c2ccc(-c3ccncc3)cc2c2cc(-c3ccncc3)ccc21

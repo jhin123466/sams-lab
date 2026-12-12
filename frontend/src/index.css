@@ -1,0 +1,104 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-sans: 'Plus Jakarta Sans', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: #F7F9FB;
+    color: #0F172A;
+    margin: 0;
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Precision hairline scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.55);
+}
+
+/* Markdown prose tuning for scientific chemistry chat */
+.lab-prose p {
+  margin-top: 0.45rem;
+  margin-bottom: 0.45rem;
+  line-height: 1.68;
+}
+.lab-prose ul, .lab-prose ol {
+  margin: 0.45rem 0;
+  padding-left: 1.25rem;
+}
+.lab-prose li {
+  margin: 0.2rem 0;
+  line-height: 1.6;
+}
+.lab-prose h2, .lab-prose h3 {
+  font-weight: 600;
+  color: #0F172A;
+  margin-top: 0.9rem;
+  margin-bottom: 0.35rem;
+}
+.lab-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.6rem 0;
+  font-size: 0.8125rem;
+}
+.lab-prose th, .lab-prose td {
+  border: 1px solid #E4E9F0;
+  padding: 0.4rem 0.6rem;
+  text-align: left;
+}
+.lab-prose th {
+  background: #F8FAFC;
+  font-weight: 600;
+  color: #334155;
+}
+.lab-prose code {
+  background: #EEF2F7;
+  color: #0F172A;
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.3rem;
+  font-size: 0.8em;
+}
+.lab-prose pre {
+  background: #0F172A;
+  color: #E2E8F0;
+  padding: 0.75rem 1rem;
+  border-radius: 0.6rem;
+  overflow-x: auto;
+  margin: 0.5rem 0;
+}
+.lab-prose pre code {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+}
+.lab-prose img {
+  max-height: 220px;
+  border-radius: 0.6rem;
+  border: 1px solid #E4E9F0;
+  background: #FFFFFF;
+  padding: 0.35rem;
+}
