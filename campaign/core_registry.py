@@ -403,6 +403,96 @@ def enumerate_mode(space, core: str, chains: list[str], mode: str = "symmetric",
     raise ValueError(f"未知取代模式 {mode!r}，可选: symmetric / mono / asymmetric")
 
 
+NONPLANAR_OR_ANGULAR_HINTS = ("非平面", "折角", "螺环", "蝶形", "螺旋", "非对称", "微弯", "位阻")
+
+
+def select_cores_for_vbm(perovskite_vbm: float, max_cores: int = 6,
+                         deep_margin: float = 0.35, shallow_margin: float = 0.50) -> dict:
+    """路线2第1段漏斗：按 19 核真 DFT 基准预选能级可达母核（毫秒级），避免 19 核均摊稀释算力。
+
+    物理依据：常规环取代基（-F/-Cl/-OMe/-Me/-Ph 等）相对裸核 HOMO 的有效调制窗约 [-0.45, +0.35] eV。
+    若目标 HOMO 中心为 `target = vbm + 0.055`，则裸核 HOMO 落在 `[target - deep_margin, target + shallow_margin]`
+    范围内具备高命中概率；且保底包含至少 1 个非平面/折角抗聚集母核。
+    """
+    import json
+
+    target_homo = round(float(perovskite_vbm) + 0.055, 3)
+    bench_p = HERE / "data" / "core_dft_benchmarks.json"
+    if not bench_p.is_file():
+        fallback = ["carbazole", "benzofurocarbazole", "dibenzocarbazole_cg", "benzocarbazole", "spiro_acridine"]
+        return {
+            "target_homo_eV": target_homo,
+            "total_pool": len(EXTRA_CORES) + 2,
+            "selected_cores": fallback[:max_cores],
+            "skipped_count": 0,
+            "skipped_sample": [],
+            "reason": "未找到基准表，回退至默认 5 核",
+        }
+
+    data = json.loads(bench_p.read_text(encoding="utf-8"))
+    cores = data.get("cores") or []
+    lo, hi = target_homo - deep_margin, target_homo + shallow_margin
+
+    in_range = []
+    out_range = []
+    for c in cores:
+        h = c.get("dft_homo_eV")
+        if h is None:
+            continue
+        diff = float(h) - target_homo
+        gcls = c.get("geometry_class") or ""
+        is_anti_agg = any(k in gcls for k in NONPLANAR_OR_ANGULAR_HINTS)
+        rec = {
+            "core": c["core"],
+            "name_cn": c.get("name_cn") or c["core"],
+            "dft_homo_eV": float(h),
+            "diff_eV": round(diff, 3),
+            "geometry_class": gcls,
+            "anti_agg": is_anti_agg,
+        }
+        if lo <= float(h) <= hi:
+            in_range.append(rec)
+        else:
+            out_range.append(rec)
+
+    in_range.sort(key=lambda x: abs(x["diff_eV"]))
+    out_range.sort(key=lambda x: abs(x["diff_eV"]))
+
+    picked = list(in_range[:max_cores])
+    if len(picked) < min(4, max_cores):
+        for r in out_range:
+            if len(picked) >= min(4, max_cores):
+                break
+            picked.append(r)
+
+    # 保证至少包含 1 个非平面/折角抗聚集母核
+    if picked and not any(x["anti_agg"] for x in picked):
+        cand_anti = next((x for x in in_range[max_cores:] + out_range if x["anti_agg"]), None)
+        if cand_anti is not None:
+            picked[-1] = cand_anti
+
+    picked_names = [x["core"] for x in picked]
+    picked_set = set(picked_names)
+    skipped = [x for x in (in_range + out_range) if x["core"] not in picked_set]
+    skipped.sort(key=lambda x: -abs(x["diff_eV"]))
+
+    return {
+        "target_homo_eV": target_homo,
+        "reachable_bare_window_eV": [round(lo, 2), round(hi, 2)],
+        "total_pool": len(cores),
+        "selected_cores": picked_names,
+        "selected_details": [
+            {"core": x["core"], "bare_homo_eV": x["dft_homo_eV"], "geometry": x["geometry_class"]}
+            for x in picked
+        ],
+        "skipped_count": len(skipped),
+        "skipped_sample": [
+            f"{x['core']}({x['dft_homo_eV']:+.2f} eV, 偏离 {x['diff_eV']:+.2f} eV)"
+            for x in skipped[:4]
+        ],
+    }
+
+
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")

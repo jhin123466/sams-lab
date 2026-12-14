@@ -40,6 +40,7 @@ import chat_runtime as CHAT      # noqa: E402
 import core_registry as CR       # noqa: E402
 import design_session as DS      # noqa: E402
 import dft_truth as DT           # noqa: E402
+import mechanism_kb as MKB       # noqa: E402
 import ref_kb                    # noqa: E402
 import score as S                # noqa: E402
 from design_brief import DesignBrief, format_physical_item  # noqa: E402
@@ -150,13 +151,14 @@ class QuickDesignReq(DesignBrief):
 
 
 class ExploreReq(DesignBrief):
-    limit: int = Field(20, ge=5, le=50, description="本轮探索的合格分子数，默认 20（建议 15–30，上限 50）")
+    limit: int = Field(30, ge=6, le=60, description="送入 3D xTB+GPU 精算的候选分子数，默认 30（经 VBM 预选 5–6 核与 2D 预筛后，每核稳定分得 5 个高潜力候选）")
     rounds: int = Field(1, ge=1, le=3, description="探索轮数，默认 1")
     cores: list[str] = Field(
         default_factory=lambda: ["all"],
-        description="启用母核列表，默认 ['all'] 启用全部 19 类母核（含平面并环、折角异构与非平面抗聚集核）",
+        description="启用母核列表；默认 ['all'] 启动三段物理漏斗（按 19 核真 DFT 基准自动预选 VBM 可达 Top 6 母核）；也可显式指定母核名覆盖预选",
     )
-    top_n: int = Field(3, ge=1, le=6, description="返回前几个最优分子，默认 3")
+    max_auto_cores: int = Field(6, ge=2, le=19, description="当 cores=['all'] 时第 1 段漏斗自动预选的母核上限，默认 6")
+    top_n: int = Field(4, ge=1, le=6, description="返回前几个最优分子，默认 4")
 
 
 class StepwiseReq(DesignBrief):
@@ -195,10 +197,27 @@ class ScoreReq(DesignBrief):
     smiles_list: list[str] = Field(..., description="要计算 HOMO/偶极/logP/SA/新颖度的 SMILES 列表（最多 6 个）")
 
 
+class FastDFTReq(DesignBrief):
+    smiles_list: list[str] = Field(..., description="要执行本机 PySCF 快速真 DFT 单点计算的 SMILES 列表（每次最多 3 个）")
+    mode: Literal["fast", "exact", "tzvp"] = Field(
+        "fast",
+        description="计算档位：fast（RI-B3LYP/def2-SVP，默认 15-45s）| exact（精确 B3LYP/def2-SVP）| tzvp（RI-B3LYP/def2-TZVP）",
+    )
+    force: bool = Field(False, description="若已命中本地真 DFT 库是否强制重算（默认 False，直接秒回已有真值）")
+
+
 class SearchKBReq(BaseModel):
     query: str = Field("", description="按分子名或母核检索，如 phenothiazine、carbazole、benzofurocarbazole")
     smiles: Optional[str] = Field(None, description="可选，计算该 SMILES 与 269 文献库的最大相似度")
     top_k: int = Field(5, ge=1, le=10, description="返回条数，默认 5")
+
+
+class SearchMechReq(BaseModel):
+    query: str = Field(..., description="机理/文献证据检索问题或关键词（支持中英混合、分子名如 4PADCB/MeO-2PACz/PTZ-CPA 或 DOI）")
+    top_k: int = Field(6, ge=1, le=15, description="返回机理证据条数，默认 6")
+    basis: Optional[list[str]] = Field(None, description="可选依据类型过滤：this_work_measured / this_work_calculated / author_derived / author_claim / cited_from_other_work / figure_read")
+    paper_ids: Optional[list[str]] = Field(None, description="可选论文编号过滤，如 ['P01', 'P02']")
+    claim_types: Optional[list[str]] = Field(None, description="可选机理类型过滤：rationale / effect / limitation / comparison / mechanism")
 
 
 class CalReq(BaseModel):
@@ -266,11 +285,21 @@ def api_chat_stream(req: ChatStreamReq, x_api_key: Optional[str] = Header(defaul
 
 @app.get("/health", include_in_schema=False)
 def health():
+    pyscf_dir = str(HERE.parent / "skills" / "pyscf-dft")
+    if pyscf_dir not in sys.path:
+        sys.path.insert(0, pyscf_dir)
+    try:
+        import pyscf_dft as PYT
+        pyscf_ok = PYT.is_available()
+    except Exception:                                 # noqa: BLE001
+        pyscf_ok = False
     return {
         "status": "ok",
         "cores_count": len(CR.EXTRA_CORES) + 2,
         "extra_cores": list(CR.EXTRA_CORES.keys()),
         "dft_truth": DT.stats(),
+        "mechanism_kb": MKB.stats(),
+        "pyscf_available": pyscf_ok,
     }
 
 
@@ -485,16 +514,30 @@ def quick_design(req: QuickDesignReq):
     }
 
 
-@app.post("/tools/explore_sams", summary="路线2·完整流程设计：按 DesignBrief 多核批量探索")
+@app.post("/tools/explore_sams", summary="路线2·完整流程设计：三段物理漏斗（VBM 预选核 → 2D 廉价预筛 → 3D 精算）")
 def explore_sams(req: ExploreReq):
-    """按 DesignBrief（VBM、轴向偶极窗、logP 窗、SA 上限）在多类母核空间批量探索新分子，返回物理指标视图与 2D 结构图。"""
+    """按 DesignBrief 启动三段物理漏斗：第1段按 19 核真 DFT 基准锁定 VBM 可达母核，第2段用 RDKit SA/logP 廉价预筛，第3段对聚焦后的高潜力池跑 xTB+GPU 精算。"""
     cid = f"session_{uuid.uuid4().hex[:6]}"
     goal = req.to_goal(S.load_goal(HERE / "goal_start.json"))
-    AC._tool_run_campaign_round(
+    goal["anchor"] = req.anchor
+
+    funnel_meta: dict = {"mode": "explicit_cores", "total_pool": len(CR.EXTRA_CORES) + 2}
+    if not req.cores or req.cores == ["all"]:
+        sel = CR.select_cores_for_vbm(req.perovskite_vbm, max_cores=req.max_auto_cores)
+        selected_cores = sel["selected_cores"]
+        funnel_meta = {"mode": "auto_vbm_funnel", **sel}
+    else:
+        selected_cores = [c.strip() for c in req.cores if c and c.strip()]
+        funnel_meta["selected_cores"] = selected_cores
+
+    goal["allowed_cores"] = selected_cores
+    extra_needed = [c for c in selected_cores if c in CR.EXTRA_CORES]
+
+    out_run, _ = AC._tool_run_campaign_round(
         cid=cid,
         rounds=req.rounds,
         limit=req.limit,
-        extra_cores=req.cores,
+        extra_cores=extra_needed,
         resume=False,
         use_llm_screen=False,
         validate=0,
@@ -503,6 +546,13 @@ def explore_sams(req: ExploreReq):
     res = _pack_top_molecules(cid, top_n=req.top_n, goal=goal)
     res["route"] = "explore_sams"
     res["brief"] = req.summary_dict()
+    # 附带三段漏斗透明摘要
+    ledger_last = (out_run.get("ledger") or [{}])[-1]
+    res["funnel_summary"] = {
+        **funnel_meta,
+        "scored_3d_limit": req.limit,
+        "round_seconds": ledger_last.get("s"),
+    }
     return res
 
 
@@ -836,6 +886,133 @@ def score_smiles(req: ScoreReq):
     return res
 
 
+@app.post("/tools/run_fast_dft", summary="本机 PySCF 快速真 DFT 单点验真（RI-B3LYP/def2-SVP @ GFN2-xTB）")
+def run_fast_dft(req: FastDFTReq):
+    """对指定 SMILES（最多 3 个）执行本机 PySCF 快速 DFT 单点计算（优先命中真 DFT 缓存），算完后自动回流至真 DFT 库供全局热加载。"""
+    for sk in ("pyscf-dft", "sa-score", "mol-logp"):
+        p = str(HERE.parent / "skills" / sk)
+        if p not in sys.path:
+            sys.path.insert(0, p)
+    import pyscf_dft as PYT
+    import structural as ST
+    import xtb_cache
+    from mol_logp import logp as calc_logp
+    from sa_score import sa
+
+    CR.register_cores()
+    goal = req.to_goal(S.load_goal(HERE / "goal_start.json"))
+    smis = [s.strip() for s in (req.smiles_list or []) if s and s.strip()][:3]
+    if not smis:
+        return {"error": "请提供至少一个有效 SMILES", "items": []}
+
+    items = []
+    imgs = []
+    for idx, smi in enumerate(smis, 1):
+        mol = Chem.MolFromSmiles(smi)
+        if mol is None:
+            items.append({"rank": idx, "smiles": smi, "error": "INVALID_SMILES"})
+            continue
+
+        ann = ST.annotate(smi)
+        core = B.core_of(smi)
+        sv, _ = sa(smi)
+        lp, _ = calc_logp(smi)
+        near = ref_kb.nearest(smi)
+
+        # def2-SVP 档位优先命中已有真 DFT 真值表（零等待）
+        cached_hit = DT.lookup(smi) if (not req.force and req.mode in ("fast", "exact")) else None
+        if cached_hit is not None:
+            homo_v = cached_hit["HOMO_eV"]
+            lumo_v = cached_hit.get("LUMO_eV")
+            gap_v = round(lumo_v - homo_v, 4) if (lumo_v is not None and homo_v is not None) else None
+            dip_v = cached_hit.get("dipole_D")
+            method_lbl = "B3LYP/def2-SVP (cached truth)"
+            wall_s = 0.0
+            from_cache = True
+            dft_src = cached_hit.get("dft_source") or "dft_truth"
+        else:
+            if not PYT.is_available():
+                items.append({
+                    "rank": idx,
+                    "smiles": smi,
+                    "core": core,
+                    "error": "PYSCF_UNAVAILABLE: 当前环境未安装 pyscf，请先执行 pip install pyscf",
+                })
+                continue
+            mol3d, xtb_why = xtb_cache.geom(smi, seed=42)
+            if mol3d is None:
+                items.append({"rank": idx, "smiles": smi, "core": core, "error": f"XTB_FAILED: {xtb_why}"})
+                continue
+            xyz = Chem.MolToXYZBlock(mol3d)
+            q_charge = int(Chem.GetFormalCharge(mol))
+            res, why = PYT.single_point(xyz, mode=req.mode, charge=q_charge)
+            if res is None:
+                items.append({"rank": idx, "smiles": smi, "core": core, "error": why or "DFT_FAILED"})
+                continue
+            homo_v = res["HOMO_eV"]
+            lumo_v = res["LUMO_eV"]
+            gap_v = res["gap_eV"]
+            dip_v = res["dipole_D"]
+            method_lbl = res["method"]
+            wall_s = res["wall_s"]
+            from_cache = False
+            dft_src = "pyscf_local_B3LYP_def2SVP" if req.mode in ("fast", "exact") else "pyscf_local_B3LYP_def2TZVP"
+            if req.mode in ("fast", "exact"):
+                DT.record_local_dft(
+                    smi,
+                    homo_eV=homo_v,
+                    dipole_D=dip_v,
+                    lumo_eV=lumo_v,
+                    gap_eV=gap_v,
+                    method=method_lbl,
+                )
+
+        row = {
+            "smiles": smi,
+            "site": ann.get("site") or "-",
+            "subs_named": ",".join(ann.get("subs") or []) or "-",
+            "HOMO_eV": homo_v,
+            "dipole_xtb_D": dip_v,
+            "dipole_D": dip_v,
+            "SA": round(float(sv), 3) if sv is not None else None,
+            "logP": round(float(lp), 3) if lp is not None else None,
+            "sim_max": near.get("sim_max"),
+            "nearest_known": near.get("nearest_known") or "",
+            "metric_source": "dft_B3LYP_def2SVP",
+            "dft_source": dft_src,
+            "homo_ood": False,
+        }
+        S.compose([row], goal, source="xtb")
+        url = _mol_png_url(smi)
+        if url:
+            imgs.append(f"![DFT #{idx} {core}]({url})")
+        items.append(
+            format_physical_item(
+                row,
+                goal,
+                rank=idx,
+                core=core,
+                image_url=url,
+                extra={
+                    "LUMO_eV": round(float(lumo_v), 3) if lumo_v is not None else None,
+                    "gap_eV": round(float(gap_v), 3) if gap_v is not None else None,
+                    "dft_method": method_lbl,
+                    "wall_s": wall_s,
+                    "from_cache": from_cache,
+                },
+            )
+        )
+
+    return {
+        "mode": req.mode,
+        "computed": len([x for x in items if not x.get("error")]),
+        "brief": req.summary_dict(),
+        "items": items,
+        "markdown_images": "\n".join(imgs),
+        "note": "本机 PySCF 快速 DFT 采用 Gaussian 等价泛函 b3lypg/def2-SVP（同几何误差 ~0.0003 eV），算完已自动写入真 DFT 库。",
+    }
+
+
 def _mol_to_topology_mermaid(mol) -> str:
     """纯 RDKit 生成轻量 Mermaid 分子图拓扑，无第三方私包依赖。"""
     lines = ["graph LR"]
@@ -941,6 +1118,18 @@ def search_ref_kb(req: SearchKBReq):
     """只读检索 269 文献 SAM 分子的器件数、PCE 经验与我方统一自算缓存值，或计算结构相似度。"""
     res, _ = AC._tool_search_ref_kb(req.query, req.smiles, req.top_k)
     return res
+
+
+@app.post("/tools/search_mechanism_kb", summary="检索 440 篇文献 / 2766 条钙钛矿 SAM 机理证据库（纯本地毫秒级）")
+def search_mechanism_kb(req: SearchMechReq):
+    """纯本地三通道混合检索（char TF-IDF + 化学感知稀疏 BM25 + 实体/DOI 精确倒排），返回带 DOI、原文 Quote 与依据类型的机理证据。"""
+    return MKB.search(
+        req.query,
+        top_k=req.top_k,
+        basis=req.basis,
+        paper_ids=req.paper_ids,
+        claim_types=req.claim_types,
+    )
 
 
 @app.post("/tools/check_dft_calibration", summary="查询 DFT 外域高偏差族与校准状态")

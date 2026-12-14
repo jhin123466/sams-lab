@@ -39,8 +39,9 @@
 | 路线 | 后端工具 | 适用场景 | 核心流程 |
 |---|---|---|---|
 | **① 快速设计** | `POST /tools/quick_design` | 秒级检索现成或微调候选 | 统一按 `DesignBrief` 检索 **269 只读文献库**（优先命中真 DFT，绝不混入原始杂口径文献能级）与 **821 真 DFT 库**，输出带器件数/PCE 对照与口径徽章的候选卡片 |
-| **② 完整探索** | `POST /tools/explore_sams` | 多核大空间批量寻优 | 在 **19 类母核** + 取代基/共轭片段空间（已屏蔽非芳香 `C=C` 烯烃）执行多核轮询采样 → 锚定过滤 → 6 线程 xTB + GPU 打分 → 返回最优 Top 卡片 |
+| **② 完整探索** | `POST /tools/explore_sams` | 19 核空间三段物理漏斗寻优 | **漏斗 1**：按 19 核真 DFT 基准自动锁定 VBM 可达 Top 6 母核（保底含抗聚集核，跳过严重偏离核）；**漏斗 2**：纯 RDKit 廉价预筛 `SA / logP / 锚定 / 禁非芳香 C=C`；**漏斗 3**：对聚焦后的 ~30 个高潜力候选跑 6 线程 xTB + GPU 精算，全池落盘且仅回传精简 Top 4 摘要防上下文超限 |
 | **③ 步进协同设计** | `GET /tools/list_core_benchmarks` → `POST /tools/stepwise_design` | **由人选核、小步精修** | 先展示 **19 核全量 `B3LYP/def2-SVP` 真 DFT 基准表与缩略图**，由研究者自选母核、烷基链长（`2C/3C/4C/6C`）与取代模式（`symmetric` / `mono` / `asymmetric`），支持 `strict_subs=True` 纯位点扫描，由 `DesignSession`（[ADR-0005](../docs/adr/0005-stateful-stepwise-design-session.md)）跨轮去重并沉淀 `Shortlist` |
+| **④ 文献机理问答** | `POST /tools/search_mechanism_kb` | **界面/锚定/抗聚集机理解释** | 纯本地三通道混合检索（`char_wb` TF-IDF + 化学感知稀疏 CSR BM25 + 实体/DOI 精确倒排），毫秒级（中位 `7.55 ms`）检索 **440 篇文献 / 2,766 条机理**（64 题实测 `hit@1 = 0.641, hit@5 = 0.922, MRR@10 = 0.761`），输出带 DOI、依据类型与英文原文 Quote 的证据卡片 |
 
 ---
 
@@ -86,7 +87,7 @@
 - `GET /health`：服务状态、19 核清单与真 DFT 真值覆盖统计。
 - `GET /api/models`、`POST /api/models/discover`、`POST /api/chat/stream`：多模型配置、自动探测模型列表、SSE 流式推理与多轮工具调用。
 - `GET /tools/list_core_benchmarks`、`POST /tools/quick_design`、`POST /tools/explore_sams`、`POST /tools/stepwise_design`：三条核心设计路线。
-- `POST /tools/score_smiles`、`POST /tools/check_synthesizability`、`POST /tools/export_shortlist`、`POST /tools/update_shortlist`、`POST /tools/search_ref_kb`、`POST /tools/draw_molecules`。
+- `POST /tools/score_smiles`、`POST /tools/run_fast_dft`（本机 PySCF `RI-B3LYP/def2-SVP` 即时验真并自动回流真值库）、`POST /tools/check_synthesizability`、`POST /tools/export_shortlist`、`POST /tools/update_shortlist`、`POST /tools/search_ref_kb`、`POST /tools/search_mechanism_kb`、`POST /tools/draw_molecules`。
 
 ### 本地启动与验证
 

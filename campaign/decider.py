@@ -557,31 +557,144 @@ def run_round(cfg: dict, goal: dict, limit: int = 200, no_score: bool = False,
     t0 = time.time()
     out = {}
 
-    # ① generate + ② filter：确保所有启用母核均能分到配额，随后按母核轮转均匀采样
-    n_cores = max(2, 2 + len(cfg.get("extra_cores") or []))
-    pcb = cfg.get("per_core_budget") or (max(12, limit // n_cores + 6) if limit > 0 else None)
-    raw_limit = max(limit * 6, n_cores * (pcb or 20)) if limit > 0 else 0
+    # ① generate + ② filter：确保每个目标母核枚举覆盖多种取代基（避免小 budget 停在首组取代基），
+    # 随后走廉价 2D 物理预筛 + 取代基多样化轮转采样
+    import core_registry as CR
+    import structural as ST
+
+    allowed_cores = set(goal.get("allowed_cores") or [])
+    n_cores = max(2, len(allowed_cores) if allowed_cores else (2 + len(cfg.get("extra_cores") or [])))
+    # 每核至少枚举 450 个以跨越多类取代基（纯 RDKit 枚举 2000–3000 个仅 ~1–2 s）
+    pcb = cfg.get("per_core_budget") or (max(450, limit * 15) if limit > 0 else None)
+    raw_limit = max(limit * 80, n_cores * (pcb or 450)) if limit > 0 else 0
     g, f = {"smiles": [], "error": None, "seconds": 0.0, "whitelist": None}, {"kept": [], "n_kept": 0, "drop_rate": 0.0, "error": None}
     attempts, prev_raw_n = 0, -1
-    for _ in range(5):
+    kept_filtered: list[str] = []
+    anchor_pref = (goal.get("anchor") or "any").strip().lower()
+
+    def _anchor_ok(smi: str) -> bool:
+        if anchor_pref in ("phosphonic", "pa"):
+            return "P(=O)(O)O" in smi
+        if anchor_pref in ("carboxylic", "ca"):
+            return "C(=O)O" in smi and "P(=O)(O)O" not in smi
+        return True
+
+    for _ in range(3):
         attempts += 1
         g = stage_generate(cfg["learn_source"], cfg.get("extra"), cfg.get("seeds", ()),
                            mode=cfg.get("mode", "pairs"),
                            per_core_budget=pcb, limit=raw_limit)
         f = stage_filter(g["smiles"], cfg["learn_source"], cfg.get("extra"))
-        if f["error"] or (limit > 0 and len(f["kept"]) >= limit) or len(g["smiles"]) <= prev_raw_n:
+        kept_filtered = [
+            s for s in (f["kept"] or [])
+            if (not allowed_cores or B.core_of(s) in allowed_cores)
+            and _anchor_ok(s)
+            and not CR.has_nonaromatic_alkene(s)
+        ]
+        if f["error"] or (limit > 0 and len(kept_filtered) >= max(limit * 6, 120)) or len(g["smiles"]) <= prev_raw_n:
             break
         prev_raw_n = len(g["smiles"])
         raw_limit *= 2
         if pcb:
             pcb *= 2
 
-    kept = f["kept"]
+    kept = kept_filtered
+    # ②b 廉价 2D 物理预筛（SA + logP 窗口 + 裸核电性方向匹配 + 取代基多样化）
+    t_pre = time.time()
+    _use("sa-score")
+    _use("mol-logp")
+    from mol_logp import logp as _calc_lp
+    from sa_score import sa as _calc_sa
+    import score as _S
+
+    bare_homo_map: dict[str, float] = {}
+    bench_p = HERE / "data" / "core_dft_benchmarks.json"
+    if bench_p.is_file():
+        try:
+            for bc in (json.loads(bench_p.read_text(encoding="utf-8")).get("cores") or []):
+                if bc.get("core") and bc.get("dft_homo_eV") is not None:
+                    bare_homo_map[bc["core"]] = float(bc["dft_homo_eV"])
+        except Exception:                             # noqa: BLE001
+            pass
+
+    target_homo = _S.resolve_vbm(goal) + 0.055
+
+    def _sub_homo_shift(sub_name: str) -> float:
+        """基于 Hammett 电性的 2D 粗估 HOMO 偏移 (eV/位点)，仅用于 2D 漏斗排序，不替代 3D 模型。"""
+        s = (sub_name or "").strip()
+        if not s or s in ("?", "bare", "H"):
+            return 0.0
+        if any(k in s for k in ("NMe2", "N(Tol", "NPh2")):
+            return 0.30
+        if s in ("OMe", "OEt", "OH") or s.startswith("O-C2-"):
+            return 0.16
+        if s in ("SMe",):
+            return 0.10
+        if s in ("Me", "Et", "tBu") or s.endswith("-Me"):
+            return 0.05
+        if s in ("F", "Cl", "Br", "I"):
+            return -0.10
+        if "CF3" in s or "OCF3" in s:
+            return -0.22
+        if any(k in s for k in ("SO2Me", "CN", "NO2", "COOH")):
+            return -0.30
+        if s.startswith(("Ph", "Th", "Fu", "Py", "Cz", "Ar")):
+            return 0.03
+        return 0.0
+
+    sa_lim = float(goal.get("sa_easy", 2.5))
+    lp_lo, lp_hi = goal.get("logp_window", [2.0, 4.5])
+    by_core_sub: dict[str, dict[str, list[tuple[float, str]]]] = {}
+    pass_2d_exact = 0
+    for s in kept:
+        sv, _ = _calc_sa(s)
+        lp, _ = _calc_lp(s)
+        sa_pen = max(0.0, (float(sv) - sa_lim)) if sv is not None else 2.0
+        if lp is None:
+            lp_pen = 2.0
+        elif lp < lp_lo:
+            lp_pen = float(lp_lo) - float(lp)
+        elif lp > lp_hi:
+            lp_pen = float(lp) - float(lp_hi)
+        else:
+            lp_pen = 0.0
+        if sa_pen == 0.0 and lp_pen == 0.0:
+            pass_2d_exact += 1
+        ann = ST.annotate(s)
+        subs_list = ann.get("subs") or []
+        sub_key = ",".join(sorted(subs_list or ["bare"]))
+        cname = B.core_of(s)
+        bare_h = bare_homo_map.get(cname)
+        if bare_h is not None:
+            est_h = bare_h + sum(_sub_homo_shift(x) for x in subs_list)
+            elec_pen = max(0.0, abs(est_h - target_homo) - 0.05)
+        else:
+            elec_pen = 0.0
+        pen = sa_pen * 2.0 + lp_pen + elec_pen * 2.5
+        by_core_sub.setdefault(cname, {}).setdefault(sub_key, []).append((pen, s))
+
+    # 每个核内：不同取代基各取最优的轮转交错，杜绝单一取代基（如 SO2Me）垄断整核
+    by_core_scored: dict[str, list[str]] = {}
+    for cname, sub_map in by_core_sub.items():
+        for sk in sub_map:
+            sub_map[sk].sort(key=lambda x: x[0])
+        sub_groups = sorted(sub_map.values(), key=lambda g_list: g_list[0][0])
+        interleaved = []
+        gi = 0
+        while any(gi < len(gl) for gl in sub_groups):
+            for gl in sub_groups:
+                if gi < len(gl):
+                    interleaved.append(gl[gi][1])
+            gi += 1
+        by_core_scored[cname] = interleaved
+
     if limit > 0 and len(kept) > limit:
-        by_core: dict[str, list[str]] = {}
-        for s in kept:
-            by_core.setdefault(B.core_of(s), []).append(s)
-        buckets = list(by_core.values())
+        # 若指定了 allowed_cores，按其优先级顺序轮转，保证每个预选核均匀拿到多样且 2D 达标的候选
+        core_order = [c for c in (goal.get("allowed_cores") or []) if c in by_core_scored]
+        for c in by_core_scored:
+            if c not in core_order:
+                core_order.append(c)
+        buckets = [by_core_scored[c] for c in core_order]
         kept_final = []
         idx = 0
         while len(kept_final) < limit and any(idx < len(bk) for bk in buckets):
@@ -592,14 +705,27 @@ def run_round(cfg: dict, goal: dict, limit: int = 200, no_score: bool = False,
                         break
             idx += 1
     else:
-        kept_final = kept
+        kept_final = [s for lst in by_core_scored.values() for s in lst]
+
+    per_core_picked: dict[str, int] = {}
+    for s in kept_final:
+        c = B.core_of(s)
+        per_core_picked[c] = per_core_picked.get(c, 0) + 1
+
     out["① generate"] = {"n": len(g["smiles"]), "raw_limit": raw_limit, "attempts": attempts,
                          "error": g["error"], "s": g["seconds"],
                          "whitelist": {k: g["whitelist"][k] for k in
                                        ("n_substituents", "n_chains", "n_learn_mols")
                                        if g["whitelist"]} if g["whitelist"] else None}
-    out["② filter"] = {"n": len(kept_final), "n_filtered": f["n_kept"],
+    out["② filter"] = {"n": len(kept_final), "n_filtered": len(kept),
                        "drop_rate": f.get("drop_rate"), "error": f["error"]}
+    out["②b prefilter_2d"] = {
+        "in_2d": len(kept),
+        "pass_2d_exact": pass_2d_exact,
+        "picked_for_3d": len(kept_final),
+        "per_core_picked": per_core_picked,
+        "s": round(time.time() - t_pre, 2),
+    }
     print(f"  [{cfg.get('tag', 'r')}] ①② 生成+过滤完成: {len(kept_final)} 个 (原始 {len(g['smiles'])})",
           file=sys.stderr, flush=True)
 

@@ -107,11 +107,12 @@ def build_system_prompt(brief: dict, session_id: Optional[str] = None) -> str:
         "选定后再调用 `stepwise_design` 生成小批量候选。\n\n"
         "## 口径边界与科研纪律（极其重要）\n"
         "1. **真 DFT vs 代理预测分界**：19 个母核表、821 DFT 库及已算完的文献分子一律使用统一 `B3LYP/def2-SVP` 真 DFT 指标（`metric_source=dft_B3LYP_def2SVP`）；只有未命中真 DFT 库的新生成分子才使用代理模型预测（`metric_source=surrogate_pred`），回答时务必说明哪些是真 DFT、哪些是代理预测。\n"
-        "2. **前端会自动把你调用工具返回的分子、结构图、口径徽章、红绿达标状态和 19 核表渲染为交互卡片**——因此你无需手写冗长 Markdown 图片链接或把原始 JSON 抄一遍，只需聚焦：**化学结构-性质机理分析、各候选优缺点对比、明确的下一步建议**。\n"
-        "3. **严禁输出黑盒 `fitness` 小数分、`weakest`、`pool_size` 或内部调度 ID**；只讨论透明的物理与合成硬指标（HOMO、偶极矩 D、logP、SA、文献相似度、OOD 警示）。\n"
-        f"4. {ref_kb.CALIBRATION_DISCLAIMER}\n"
-        "5. 遇到代理预测的外域高偏差族（`SO2Me / CF3 / CN / N`）主动提醒做 `B3LYP/def2-SVP` DFT 验真；做合成可行性评估时结合 `check_synthesizability` 返回的 `SA`、`risk_flags`、`retrosynthesis_hints` 与显式分子图拓扑（`topology_graph`）直接给出简洁的 2–4 步偶联路线推断，不要提及底层编码工具名。\n"
-        "6. 用专业、简洁的中文回复，重点突出、避免空话。"
+        "2. **440 篇文献机理证据库（`search_mechanism_kb`）**：当用户询问「为什么某母核/取代基/锚定基有效、界面钝化/浸润性/抗聚集/失效机理、某分子或 DOI 文献结论」或在选核/方案对比需要文献机理支撑时，主动调用 `search_mechanism_kb` 毫秒级检索 2,766 条机理。引用时务必标注 `[paper_id | DOI]` 与依据类型（本工作实测 / 本工作计算 / 作者推导 / 作者声称），保留 `may/likely` 推测强度，且绝不把文献中的杂口径能级用于本系统排序。\n"
+        "3. **前端会自动把你调用工具返回的分子、结构图、口径徽章、红绿达标状态、19 核表和机理证据卡片渲染为交互组件**——因此你无需手写冗长 Markdown 图片链接或把原始 JSON 抄一遍，只需聚焦：**化学结构-性质机理分析、各候选优缺点对比、明确的下一步建议**。\n"
+        "4. **严禁输出黑盒 `fitness` 小数分、`weakest`、`pool_size` 或内部调度 ID**；只讨论透明的物理与合成硬指标（HOMO、偶极矩 D、logP、SA、文献相似度、OOD 警示）。\n"
+        f"5. {ref_kb.CALIBRATION_DISCLAIMER}\n"
+        "6. **本机快速真 DFT 验真（`run_fast_dft`）**：当用户要求「用 DFT/PySCF 算一下、验真这个分子的真实 HOMO/LUMO/偶极」或对高偏差 OOD / Shortlist 终选分子做单点校验时，直接调用 `run_fast_dft`（默认 `mode=fast` 即 `RI-B3LYP/def2-SVP @ GFN2-xTB`，约 15–45 秒/个，算完自动入真值库并升级为绿色 `DFT 真值` 卡片）；做合成可行性评估时结合 `check_synthesizability` 返回的 `SA`、`risk_flags`、`retrosynthesis_hints` 与显式分子图拓扑（`topology_graph`）直接给出简洁的 2–4 步偶联路线推断，不要提及底层编码工具名。\n"
+        "7. 用专业、简洁的中文回复，重点突出、避免空话。"
     )
 
 
@@ -160,9 +161,9 @@ OPENAI_TOOLS = [
                     "logp_max": {"type": "number"},
                     "anchor": {"type": "string", "enum": ["phosphonic", "carboxylic", "any"]},
                     "sa_max": {"type": "number"},
-                    "limit": {"type": "integer", "default": 20, "description": "候选分子数 10-50"},
+                    "limit": {"type": "integer", "default": 30, "description": "经 VBM 预选核与 2D 预筛后送入 3D 精算的分子数（默认 30，每核约 5 个）"},
                     "rounds": {"type": "integer", "default": 1},
-                    "cores": {"type": "array", "items": {"type": "string"}, "default": ["all"]},
+                    "cores": {"type": "array", "items": {"type": "string"}, "default": ["all"], "description": "['all'] 自动按 VBM 预选最匹配的 6 个母核；也可显式点名特定母核"},
                     "top_n": {"type": "integer", "default": 4},
                 },
             },
@@ -248,6 +249,53 @@ OPENAI_TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_mechanism_kb",
+            "description": "纯本地毫秒级检索 440 篇钙钛矿/SAM 文献的 2,766 条结构化机理证据（含 DOI、原文 Quote、作用对象与实测/计算依据类型）。适用于回答界面钝化、锚定、抗聚集、浸润性、能级对齐与失效机理问题。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "机理问题、分子简称（如 4PADCB、MeO-2PACz、PTZ-CPA）或 DOI"},
+                    "top_k": {"type": "integer", "default": 6},
+                    "basis": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "可选依据过滤：this_work_measured / this_work_calculated / author_derived / author_claim",
+                    },
+                    "claim_types": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "可选机理类型过滤：rationale / effect / limitation / comparison / mechanism",
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_fast_dft",
+            "description": "对指定 SMILES（最多 3 个）执行本机 PySCF 快速真 DFT 单点计算（默认 RI-B3LYP/def2-SVP @ GFN2-xTB，约 15–45 秒/个；若已命中真值库则毫秒级返回），返回真 DFT 的 HOMO/LUMO/Gap/偶极并自动写入真值库。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "smiles_list": {"type": "array", "items": {"type": "string"}, "description": "要计算真 DFT 的 SMILES 列表（最多 3 个）"},
+                    "mode": {"type": "string", "enum": ["fast", "exact", "tzvp"], "default": "fast", "description": "fast=RI-B3LYP/def2-SVP（推荐）| exact=精确四中心 B3LYP/def2-SVP | tzvp=RI-B3LYP/def2-TZVP"},
+                    "force": {"type": "boolean", "default": False, "description": "是否跳过真值库缓存强制重算"},
+                    "perovskite_vbm": {"type": "number"},
+                    "dipole_min": {"type": "number"},
+                    "dipole_max": {"type": "number"},
+                    "logp_min": {"type": "number"},
+                    "logp_max": {"type": "number"},
+                    "sa_max": {"type": "number"},
+                },
+                "required": ["smiles_list"],
+            },
+        },
+    },
 ]
 
 
@@ -287,23 +335,100 @@ def _execute_local_tool(name: str, args: dict, brief: dict, session_id: Optional
     if name == "search_ref_kb":
         req = srv.SearchKBReq(**a)
         return srv.search_ref_kb(req)
+    if name == "search_mechanism_kb":
+        req = srv.SearchMechReq(**a)
+        return srv.search_mechanism_kb(req)
+    if name == "run_fast_dft":
+        req = srv.FastDFTReq(**{**merged_brief, **a})
+        return srv.run_fast_dft(req)
     return {"error": f"未知工具: {name}"}
 
 
+def _compact_mol(m: dict) -> dict:
+    """将单个分子对象裁剪为 LLM 推理所需的最小高信号字典（去掉 image_url 与冗长字段）。"""
+    st = m.get("status") or {}
+    out = {
+        "rank": m.get("rank"),
+        "name": m.get("name") or None,
+        "core": m.get("core"),
+        "site": m.get("site"),
+        "subs": m.get("subs"),
+        "HOMO_eV": m.get("HOMO_eV"),
+        "dipole_D": m.get("dipole_D"),
+        "logP": m.get("logP"),
+        "SA": m.get("SA"),
+        "metric_source": m.get("metric_source"),
+        "ood": bool(m.get("homo_ood")),
+        "all_pass": bool(st.get("all_pass")),
+        "homo_st": st.get("homo"),
+        "dip_st": st.get("dipole"),
+        "logp_st": st.get("logP"),
+        "smiles": m.get("smiles"),
+    }
+    for k in ("LUMO_eV", "gap_eV", "wall_s", "from_cache", "n_devices", "pce_best", "nearest_known"):
+        if m.get(k) not in (None, "", 0):
+            out[k] = m[k]
+    return {k: v for k, v in out.items() if v is not None}
+
+
 def _compact_for_llm(name: str, data: dict) -> str:
-    """发回给 LLM 的精简工具摘要（去掉冗长的 mermaid/markdown_table，减少上下文噪声）。"""
+    """发回给 LLM 的严格瘦身工具回执（上限 3,200 字符，彻底杜绝多轮工具叠加导致上下文超限）。
+    注：前端 SSE 依然接收完整未裁剪的 `result` 用于卡片与结构图渲染。
+    """
     d = dict(data)
     d.pop("markdown_images", None)
+    d.pop("markdown_table", None)
+    d.pop("disclaimer", None)
+
     if name == "list_core_benchmarks":
-        d.pop("markdown_table", None)
         d["cores"] = [
-            {"core": c["core"], "name_cn": c["name_cn"], "geometry_class": c.get("geometry_class"),
-             "homo_eV": c.get("dft_homo_eV") if c.get("dft_homo_eV") is not None else c.get("est_homo_eV"),
-             "dipole_D": c.get("dft_dipole_D") if c.get("dft_dipole_D") is not None else c.get("est_dipole_D"),
-             "source": c.get("source")}
+            {"core": c["core"], "name_cn": c["name_cn"], "geom": c.get("geometry_class"),
+             "HOMO": c.get("dft_homo_eV"), "LUMO": c.get("dft_lumo_eV"), "Dip": c.get("dft_dipole_D"), "SA": c.get("bare_sa")}
             for c in (d.get("cores") or [])
         ]
-    return json.dumps(d, ensure_ascii=False)[:10000]
+    elif name == "quick_design":
+        d["literature_matches"] = [_compact_mol(x) for x in (d.get("literature_matches") or [])[:4]]
+        d["dft_library_matches"] = [_compact_mol(x) for x in (d.get("dft_library_matches") or [])[:4]]
+    elif name in ("explore_sams", "stepwise_design"):
+        d["top_molecules"] = [_compact_mol(x) for x in (d.get("top_molecules") or [])[:5]]
+        if "shortlist" in d and isinstance(d["shortlist"], list):
+            d["shortlist_count"] = len(d["shortlist"])
+            d.pop("shortlist", None)
+    elif name == "score_smiles":
+        d["scored"] = [_compact_mol(x) for x in (d.get("scored") or [])[:6]]
+    elif name == "run_fast_dft":
+        d["items"] = [_compact_mol(x) for x in (d.get("items") or [])[:3]]
+    elif name == "check_synthesizability":
+        d["items"] = [
+            {
+                "index": it.get("index"),
+                "core": it.get("core"),
+                "site": it.get("site"),
+                "subs": it.get("subs"),
+                "SA": it.get("SA"),
+                "risk_flags": it.get("risk_flags"),
+                "hints": it.get("retrosynthesis_hints"),
+                "topology": (it.get("topology_graph") or "")[:550],
+                "smiles": it.get("smiles"),
+            }
+            for it in (d.get("items") or [])[:4]
+        ]
+    elif name == "search_mechanism_kb":
+        d.pop("policy_note", None)
+        d["matches"] = [
+            {
+                "rank": m.get("rank"),
+                "paper_id": m.get("paper_id"),
+                "doi": m.get("doi"),
+                "entities": (m.get("entities") or [])[:3],
+                "basis": m.get("basis_cn"),
+                "claim": (m.get("claim") or "")[:180],
+                "quote": (m.get("quote") or "")[:160],
+                "locator": m.get("locator"),
+            }
+            for m in (d.get("matches") or [])[:6]
+        ]
+    return json.dumps(d, ensure_ascii=False)[:3200]
 
 
 def discover_models(provider: str, base_url: str, api_key: str = "") -> dict:

@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { AlertTriangle, Check, Copy, FlaskConical, Star, Wand2 } from 'lucide-react'
+import { AlertTriangle, Check, Copy, Cpu, FlaskConical, Star, Wand2 } from 'lucide-react'
 import type { MoleculeItem } from '../types'
 import { EnergyAlignmentBar } from './EnergyAlignmentBar'
 
@@ -10,6 +10,7 @@ interface Props {
   onTogglePin: (item: MoleculeItem) => void
   onCheckRetro: (smiles: string) => void
   onRefine: (item: MoleculeItem) => void
+  onRunFastDft?: (item: MoleculeItem) => void
 }
 
 const badgeStyle = (state?: string) => {
@@ -32,7 +33,15 @@ const statusLabel: Record<string, string> = {
   missing: '-',
 }
 
-export const MoleculeCard: React.FC<Props> = ({ item, vbm, isPinned, onTogglePin, onCheckRetro, onRefine }) => {
+export const MoleculeCard: React.FC<Props> = ({
+  item,
+  vbm,
+  isPinned,
+  onTogglePin,
+  onCheckRetro,
+  onRefine,
+  onRunFastDft,
+}) => {
   const [copied, setCopied] = useState(false)
 
   const handleCopy = async () => {
@@ -179,6 +188,18 @@ export const MoleculeCard: React.FC<Props> = ({ item, vbm, isPinned, onTogglePin
           </div>
         </div>
 
+        {item.LUMO_eV !== undefined && item.LUMO_eV !== null && (
+          <div className="text-[11px] text-[#0F766E] font-mono bg-[#E6F7F5]/60 border border-[#99F6E4]/60 rounded-lg px-2 py-1 flex items-center justify-between gap-2">
+            <span>
+              LUMO {item.LUMO_eV.toFixed(2)} eV
+              {item.gap_eV !== undefined && item.gap_eV !== null ? ` · Gap ${item.gap_eV.toFixed(2)} eV` : ''}
+            </span>
+            <span className="text-[10px] text-[#0F766E]/80">
+              {item.from_cache ? '真值缓存' : item.wall_s !== undefined ? `PySCF ${item.wall_s}s` : 'PySCF'}
+            </span>
+          </div>
+        )}
+
         {item.nearest_known && (
           <div className="text-[11px] text-slate-400 truncate">
             最像文献：<span className="text-slate-600 font-mono">{item.nearest_known}</span>
@@ -201,6 +222,16 @@ export const MoleculeCard: React.FC<Props> = ({ item, vbm, isPinned, onTogglePin
         </button>
 
         <div className="flex items-center gap-1">
+          {!isDft && onRunFastDft && (
+            <button
+              onClick={() => onRunFastDft(item)}
+              className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-lg bg-[#E6F7F5] text-[#0F766E] border border-[#99F6E4] hover:bg-[#CCFBF1] transition-colors cursor-pointer"
+              title="使用本机 PySCF (RI-B3LYP/def2-SVP) 执行快速真 DFT 验真"
+            >
+              <Cpu className="w-3.5 h-3.5" />
+              DFT验真
+            </button>
+          )}
           <button
             onClick={() => onRefine(item)}
             className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-lg bg-white text-slate-600 border border-slate-200 hover:border-[#0B57D0]/50 hover:text-[#0B57D0] transition-colors cursor-pointer"

@@ -36,6 +36,11 @@ export interface MoleculeItem {
   homo_ood?: boolean
   metric_source?: 'dft_B3LYP_def2SVP' | 'surrogate_pred'
   dft_source?: string
+  LUMO_eV?: number | null
+  gap_eV?: number | null
+  dft_method?: string
+  wall_s?: number
+  from_cache?: boolean
   status?: MetricStatus
   smiles: string
   image_url?: string | null
@@ -74,6 +79,25 @@ export interface SynthItem {
   image_url?: string | null
   smiles: string
   error?: string
+}
+
+export interface MechanismMatch {
+  rank: number
+  id: string
+  paper_id: string
+  doi: string
+  title: string
+  entities: string[]
+  claim_type: string
+  claim_type_cn: string
+  claim: string
+  basis: string
+  basis_cn: string
+  system_context?: string
+  quote?: string
+  locator?: string
+  rrf_score?: number
+  candidate_only?: boolean
 }
 
 export interface ModelOption {

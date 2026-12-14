@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
   Atom,
+  BookOpen,
   Brain,
   ChevronDown,
   ChevronRight,
@@ -27,6 +28,7 @@ import {
 } from './api'
 import { CorePickerGrid } from './components/CorePickerGrid'
 import { GlassDrawer, type DrawerTab } from './components/GlassDrawer'
+import { MechanismCard } from './components/MechanismCard'
 import { MoleculeCard } from './components/MoleculeCard'
 import { RetroCard } from './components/RetroCard'
 import type {
@@ -34,6 +36,7 @@ import type {
   ConversationThread,
   CoreBenchmark,
   DesignBrief,
+  MechanismMatch,
   ModelProfile,
   MoleculeItem,
   SubstitutionMode,
@@ -59,6 +62,8 @@ const TOOL_LABELS: Record<string, string> = {
   score_smiles: '计算指定 SMILES 物理指标',
   check_synthesizability: '显式图拓扑与合成可行性审查',
   search_ref_kb: '查询 269 只读文献库',
+  search_mechanism_kb: '检索 440 篇文献机理知识库',
+  run_fast_dft: '运行本机 PySCF 快速真 DFT 单点',
 }
 
 const ReasoningBlock: React.FC<{ text: string; streaming: boolean }> = ({ text, streaming }) => {
@@ -485,6 +490,13 @@ export default function App() {
     })
   }
 
+  const handleRunFastDft = (item: MoleculeItem) => {
+    const label = item.name ? `${item.name}（${item.core}）` : item.core
+    sendMessage(
+      `请调用 run_fast_dft（mode=fast，即 RI-B3LYP/def2-SVP）对 ${label}（SMILES: \`${item.smiles}\`）做本机快速真 DFT 验真，并与原代理预测值对比。`,
+    )
+  }
+
   const renderToolArtifact = (t: ToolEvent) => {
     if (!t.data) return null
     const d = t.data
@@ -493,7 +505,7 @@ export default function App() {
       return (
         <div className="my-2.5 rounded-2xl bg-white border border-[#E4E9F0] p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
           <div className="text-xs font-semibold text-slate-800 mb-2.5 flex items-center justify-between">
-            <span>{cores.length || 14} 个母核基准参考（点击选核直接生成）</span>
+            <span>{cores.length || 19} 个母核基准参考（点击选核直接生成）</span>
             <span className="font-mono text-[11px] text-slate-400">B3LYP/def2-SVP</span>
           </div>
           <CorePickerGrid cores={d.cores as CoreBenchmark[]} onLaunchCore={handleLaunchCore} />
@@ -521,6 +533,7 @@ export default function App() {
                     onTogglePin={handleTogglePin}
                     onCheckRetro={(s) => handleCheckRetroDirect([s])}
                     onRefine={handleRefineMolecule}
+                    onRunFastDft={handleRunFastDft}
                   />
                 ))}
               </div>
@@ -541,6 +554,7 @@ export default function App() {
                     onTogglePin={handleTogglePin}
                     onCheckRetro={(s) => handleCheckRetroDirect([s])}
                     onRefine={handleRefineMolecule}
+                    onRunFastDft={handleRunFastDft}
                   />
                 ))}
               </div>
@@ -552,8 +566,23 @@ export default function App() {
 
     if ((t.name === 'stepwise_design' || t.name === 'explore_sams') && Array.isArray(d.top_molecules)) {
       const mols = d.top_molecules as MoleculeItem[]
+      const funnel = (d.funnel_summary || null) as {
+        total_pool?: number
+        selected_cores?: string[]
+        skipped_count?: number
+        scored_3d_limit?: number
+      } | null
       return (
         <div className="my-2.5 space-y-2">
+          {t.name === 'explore_sams' && funnel && Array.isArray(funnel.selected_cores) && (
+            <div className="rounded-lg bg-[#F7F9FB] border border-[#E4E9F0] px-3 py-1.5 text-[11px] font-mono text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="text-[#0B57D0] font-semibold">三段漏斗</span>
+              <span>
+                {funnel.total_pool || 19} 核 → VBM 预选 {funnel.selected_cores.length} 核（{funnel.selected_cores.join(', ')}）
+              </span>
+              {funnel.scored_3d_limit && <span>→ 2D 预筛 → {funnel.scored_3d_limit} 个 3D 精算</span>}
+            </div>
+          )}
           {t.name === 'stepwise_design' && Boolean(d.round) && (
             <div className="flex items-center justify-between text-[11px] text-slate-500 font-mono">
               <span>
@@ -572,6 +601,7 @@ export default function App() {
                 onTogglePin={handleTogglePin}
                 onCheckRetro={(s) => handleCheckRetroDirect([s])}
                 onRefine={handleRefineMolecule}
+                onRunFastDft={handleRunFastDft}
               />
             ))}
           </div>
@@ -592,8 +622,34 @@ export default function App() {
               onTogglePin={handleTogglePin}
               onCheckRetro={(s) => handleCheckRetroDirect([s])}
               onRefine={handleRefineMolecule}
+              onRunFastDft={handleRunFastDft}
             />
           ))}
+        </div>
+      )
+    }
+
+    if (t.name === 'run_fast_dft' && Array.isArray(d.items)) {
+      const mols = (d.items as MoleculeItem[]).filter((x) => !(x as unknown as { error?: string }).error)
+      return (
+        <div className="my-2.5 space-y-2">
+          <div className="text-[11px] font-mono text-[#0F766E]">
+            本机 PySCF 快速真 DFT 验真完成（已写入真值库 · 模式 {String(d.mode || 'fast')}）
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {mols.map((item, idx) => (
+              <MoleculeCard
+                key={item.smiles}
+                item={{ ...item, rank: idx + 1 }}
+                vbm={brief.perovskite_vbm}
+                isPinned={pinnedSet.has(item.smiles)}
+                onTogglePin={handleTogglePin}
+                onCheckRetro={(s) => handleCheckRetroDirect([s])}
+                onRefine={handleRefineMolecule}
+                onRunFastDft={handleRunFastDft}
+              />
+            ))}
+          </div>
         </div>
       )
     }
@@ -602,6 +658,19 @@ export default function App() {
       return (
         <div className="my-2.5">
           <RetroCard items={d.items as SynthItem[]} />
+        </div>
+      )
+    }
+
+    if (t.name === 'search_mechanism_kb' && Array.isArray(d.matches)) {
+      return (
+        <div className="my-2.5">
+          <MechanismCard
+            matches={d.matches as MechanismMatch[]}
+            latencyMs={typeof d.latency_ms === 'number' ? d.latency_ms : undefined}
+            totalCorpus={typeof d.total_corpus === 'number' ? d.total_corpus : undefined}
+            notice={typeof d.notice === 'string' ? d.notice : undefined}
+          />
         </div>
       )
     }
@@ -753,8 +822,8 @@ export default function App() {
                 </h1>
               </div>
 
-              {/* 3 Explicit Route Cards */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+              {/* 4 Main Recommended Starters (3 Design Routes + Mechanism Evidence QA) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <button
                   onClick={() =>
                     sendMessage(
@@ -809,6 +878,25 @@ export default function App() {
                   </div>
                   <p className="text-xs text-slate-500 leading-relaxed">
                     先看 19 核真 DFT 基准表自主选核、链长与取代模式，再每步出 10 个候选迭代沉淀 Shortlist。
+                  </p>
+                </button>
+
+                <button
+                  onClick={() =>
+                    sendMessage(
+                      '膦酸基团与羧酸基团在 ITO 上的锚定机理有什么区别？请检索 440 篇文献机理库给出带 DOI 与原文依据的对比分析。',
+                    )
+                  }
+                  className="text-left group rounded-2xl bg-white border border-[#E4E9F0] hover:border-[#0B57D0]/50 hover:shadow-[0_6px_20px_rgba(11,87,208,0.06)] p-4 space-y-2.5 transition-all cursor-pointer"
+                >
+                  <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-700 flex items-center justify-center">
+                    <BookOpen className="w-4 h-4" />
+                  </div>
+                  <div className="font-semibold text-sm text-slate-900 group-hover:text-[#0B57D0] transition-colors">
+                    ④ 文献机理问答 · 膦酸 vs 羧酸锚定
+                  </div>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    膦酸基团与羧酸基团在 ITO 上的锚定机理有什么区别？毫秒检索 440 篇文献（2,766 条机理），附 DOI 与原文依据。
                   </p>
                 </button>
               </div>

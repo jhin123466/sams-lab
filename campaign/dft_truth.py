@@ -23,8 +23,9 @@ HERE = Path(__file__).resolve().parent
 DFT_821_CSV = HERE / "data" / "tm_pass_821.csv"
 CORE_DFT_JSON = HERE / "data" / "core_dft_benchmarks.json"
 REF_269_DFT_JSON = HERE / "data" / "ref_kb_dft_269.json"
+LOCAL_PYSCF_DFT_JSON = HERE / "data" / "pyscf_local_dft.json"
 
-_CACHE_KEY: tuple[float, float, float] | None = None
+_CACHE_KEY: tuple[float, float, float, float] | None = None
 _EXACT_MAP: dict[str, dict] = {}
 _NOSTEREO_MAP: dict[str, dict] = {}
 
@@ -64,7 +65,7 @@ def _register(exact: dict, nostereo: dict, smi: str, entry: dict) -> None:
 
 def _ensure_loaded() -> None:
     global _CACHE_KEY, _EXACT_MAP, _NOSTEREO_MAP
-    key = (_mtime(DFT_821_CSV), _mtime(CORE_DFT_JSON), _mtime(REF_269_DFT_JSON))
+    key = (_mtime(DFT_821_CSV), _mtime(CORE_DFT_JSON), _mtime(REF_269_DFT_JSON), _mtime(LOCAL_PYSCF_DFT_JSON))
     if _CACHE_KEY == key:
         return
 
@@ -128,9 +129,76 @@ def _ensure_loaded() -> None:
         except Exception:                             # noqa: BLE001
             pass
 
+    # 4. 本机 PySCF 快速 DFT 验真回流缓存（热加载）
+    if LOCAL_PYSCF_DFT_JSON.is_file():
+        try:
+            data = json.loads(LOCAL_PYSCF_DFT_JSON.read_text(encoding="utf-8"))
+            entries = data.get("entries") if isinstance(data, dict) else {}
+            if isinstance(entries, dict):
+                for smi, rec in entries.items():
+                    if not isinstance(rec, dict) or rec.get("error"):
+                        continue
+                    homo = _finite(rec.get("dft_homo_eV") if rec.get("dft_homo_eV") is not None else rec.get("HOMO_eV"))
+                    dip = _finite(rec.get("dft_dipole_D") if rec.get("dft_dipole_D") is not None else rec.get("dipole_D"))
+                    if homo is None:
+                        continue
+                    _register(exact, nostereo, rec.get("smiles") or smi, {
+                        "HOMO_eV": round(homo, 4),
+                        "dipole_D": round(dip, 4) if dip is not None else None,
+                        "LUMO_eV": _finite(rec.get("dft_lumo_eV") if rec.get("dft_lumo_eV") is not None else rec.get("LUMO_eV")),
+                        "dft_source": "pyscf_local_B3LYP_def2SVP",
+                    })
+        except Exception:                             # noqa: BLE001
+            pass
+
     _EXACT_MAP = exact
     _NOSTEREO_MAP = nostereo
     _CACHE_KEY = key
+
+
+def record_local_dft(
+    smiles: str,
+    *,
+    homo_eV: float,
+    dipole_D: Optional[float],
+    lumo_eV: Optional[float] = None,
+    gap_eV: Optional[float] = None,
+    method: str = "RI-B3LYP/def2-SVP (fast)",
+) -> None:
+    """将本机 PySCF def2-SVP 验真结果持久化到 pyscf_local_dft.json 并立即热刷新真值表。"""
+    global _CACHE_KEY
+    import time
+
+    can = _canon(smiles, isomeric=True)
+    if not can:
+        return
+    entries: dict = {}
+    if LOCAL_PYSCF_DFT_JSON.is_file():
+        try:
+            old = json.loads(LOCAL_PYSCF_DFT_JSON.read_text(encoding="utf-8"))
+            if isinstance(old.get("entries"), dict):
+                entries.update(old["entries"])
+        except Exception:                             # noqa: BLE001
+            pass
+    entries[can] = {
+        "smiles": smiles.strip(),
+        "method": method,
+        "dft_homo_eV": round(float(homo_eV), 4),
+        "dft_lumo_eV": round(float(lumo_eV), 4) if lumo_eV is not None else None,
+        "dft_gap_eV": round(float(gap_eV), 4) if gap_eV is not None else None,
+        "dft_dipole_D": round(float(dipole_D), 3) if dipole_D is not None else None,
+        "updated": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    payload = {
+        "basis": "B3LYP/def2-SVP",
+        "updated": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "count": len(entries),
+        "entries": entries,
+    }
+    LOCAL_PYSCF_DFT_JSON.parent.mkdir(parents=True, exist_ok=True)
+    LOCAL_PYSCF_DFT_JSON.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _CACHE_KEY = None
+    _ensure_loaded()
 
 
 def lookup(smiles: str) -> Optional[dict]:
