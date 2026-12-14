@@ -403,6 +403,119 @@ def enumerate_mode(space, core: str, chains: list[str], mode: str = "symmetric",
     raise ValueError(f"未知取代模式 {mode!r}，可选: symmetric / mono / asymmetric")
 
 
+def _select_balanced_chains(chains: list[str], anchor: str = "phosphonic") -> list[str]:
+    """按锚定类型选出均衡的 2C/3C/4C（备选 6C）烷基链，彻底避免 6C 链垄断导致全员过疏水。"""
+    anc = (anchor or "any").strip().lower()
+    by_len: dict[int, str] = {}
+    fallback: list[str] = []
+    for ch in chains:
+        if anc in ("phosphonic", "pa") and "P(=O)(O)O" not in ch:
+            continue
+        if anc in ("carboxylic", "ca") and ("C(=O)O" not in ch or "P(=O)(O)O" in ch):
+            continue
+        c_only = ch.replace("*", "").replace("[13CH3]", "")
+        prefix = c_only.split("P(")[0] if "P(" in c_only else (c_only.split("C(")[0] if "C(" in c_only else "")
+        if prefix and "c" not in prefix and all(x == "C" for x in prefix):
+            n_c = len(prefix)
+            if n_c not in by_len:
+                by_len[n_c] = ch
+        else:
+            fallback.append(ch)
+    picked = [by_len[n] for n in (2, 3, 4) if n in by_len]
+    if not picked and 6 in by_len:
+        picked = [by_len[6]]
+    return picked or fallback[:3] or list(chains[:3])
+
+
+def generate_balanced_pool(
+    cores: list[str],
+    seed_lines: list[str],
+    *,
+    anchor: str = "phosphonic",
+    per_core: int = 240,
+) -> list[str]:
+    """路线 2 专用均衡枚举器：2C/3C/4C 链长均衡 × 裸核 + 卤素/EWG/EDG/芳基跨类交错（对称 + 单取代）。"""
+    from rdkit import Chem
+    from janusfc.fixedcore import Candidate, FixedCoreSpace, N_SLOT
+
+    register_cores()
+    space = FixedCoreSpace.from_seeds(seed_lines)
+    chains = _select_balanced_chains(list(space.chains), anchor=anchor)
+    if not chains:
+        return []
+
+    out: list[str] = []
+    seen: set[str] = set()
+
+    def _add(smi: str) -> bool:
+        if not smi or has_nonaromatic_alkene(smi):
+            return False
+        m = Chem.MolFromSmiles(smi)
+        if m is None:
+            return False
+        can = Chem.MolToSmiles(m, canonical=True)
+        if can in seen:
+            return False
+        seen.add(can)
+        out.append(can)
+        return True
+
+    for cname in cores:
+        if cname not in space.templates:
+            continue
+        added = 0
+        # 1) 裸核（无环取代基，2C/3C/4C，如 2PACz / 4PACz / 4PADCB / BFPCz-C4）
+        for ch in chains:
+            try:
+                if _add(space.render(Candidate(cname, ((N_SLOT, ch),)))):
+                    added += 1
+            except (ValueError, RuntimeError):
+                pass
+        # 2) 跨类交错对称双取代：每片段仅取远端前 2 组位点 × 2C/3C/4C，确保全部 37 种取代基（F/Cl/Br/CF3/CN/Me/OMe/Ph 等）均进池
+        sym_cap = int(per_core * 0.65)
+        pairs = list(space.slot_pairs(cname))[:2]
+        tiers = space.fragment_tiers()
+        ordered: list[str] = []
+        if tiers:
+            depth = max(len(v) for v in tiers.values())
+            for i in range(depth):
+                for vals in tiers.values():
+                    if i < len(vals) and not has_nonaromatic_alkene(vals[i]):
+                        ordered.append(vals[i])
+        else:
+            ordered = [f for f in space.substituents if not has_nonaromatic_alkene(f)]
+
+        for frag in ordered:
+            for a, b in pairs:
+                for ch in chains:
+                    try:
+                        if _add(space.render(Candidate(cname, tuple(sorted({N_SLOT: ch, a: frag, b: frag}.items()))))):
+                            added += 1
+                    except (ValueError, RuntimeError):
+                        continue
+            if added >= sym_cap:
+                break
+
+        # 3) 跨类交错单取代（每片段取远端前 2 个位点 × 2C/3C/4C，细调 HOMO 且 logP 更易达标）
+        info = space.templates[cname]
+        dmat = Chem.GetDistanceMatrix(info.mol)
+        n_idx = next((i for i in info.core_match if info.mol.GetAtomWithIdx(i).GetSymbol() == "N"), None)
+        ring_slots = list(info.ring_slots)
+        if n_idx is not None:
+            ring_slots.sort(key=lambda s: -float(dmat[int(s[1:])][n_idx]))
+        for frag in ordered:
+            for slot in ring_slots[:2]:
+                for ch in chains:
+                    try:
+                        if _add(space.render(Candidate(cname, tuple(sorted({N_SLOT: ch, slot: frag}.items()))))):
+                            added += 1
+                    except (ValueError, RuntimeError):
+                        continue
+            if added >= per_core:
+                break
+    return out
+
+
 NONPLANAR_OR_ANGULAR_HINTS = ("非平面", "折角", "螺环", "蝶形", "螺旋", "非对称", "微弯", "位阻")
 
 

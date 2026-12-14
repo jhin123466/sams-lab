@@ -581,6 +581,27 @@ def run_round(cfg: dict, goal: dict, limit: int = 200, no_score: bool = False,
 
     for _ in range(3):
         attempts += 1
+        if allowed_cores:
+            # 路线 2 均衡漏斗：直接走 2C/3C/4C 多链长 × 跨类取代基交错枚举（含裸核/卤素/EWG/EDG/单取代）
+            t_gen = time.time()
+            seed_lines: list[str] = []
+            for p_src in [cfg["learn_source"]] + list(cfg.get("seeds", ())):
+                pf = Path(p_src)
+                if pf.is_file():
+                    seed_lines += [ln.strip() for ln in pf.read_text(encoding="utf-8-sig").splitlines() if ln.strip()]
+            gen_smis = CR.generate_balanced_pool(
+                list(goal.get("allowed_cores") or []),
+                seed_lines,
+                anchor=anchor_pref,
+                per_core=max(180, limit * 8),
+            )
+            g = {"smiles": gen_smis, "error": None, "seconds": round(time.time() - t_gen, 2), "whitelist": None}
+            f = {"kept": gen_smis, "n_kept": len(gen_smis), "drop_rate": 0.0, "error": None}
+            kept_filtered = [
+                s for s in gen_smis
+                if _anchor_ok(s) and not CR.has_nonaromatic_alkene(s)
+            ]
+            break
         g = stage_generate(cfg["learn_source"], cfg.get("extra"), cfg.get("seeds", ()),
                            mode=cfg.get("mode", "pairs"),
                            per_core_budget=pcb, limit=raw_limit)
@@ -626,9 +647,9 @@ def run_round(cfg: dict, goal: dict, limit: int = 200, no_score: bool = False,
             return 0.0
         if any(k in s for k in ("NMe2", "N(Tol", "NPh2")):
             return 0.30
-        if s in ("OMe", "OEt", "OH") or s.startswith("O-C2-"):
+        if "OMe" in s or "OEt" in s or s == "OH":
             return 0.16
-        if s in ("SMe",):
+        if "SMe" in s:
             return 0.10
         if s in ("Me", "Et", "tBu") or s.endswith("-Me"):
             return 0.05
