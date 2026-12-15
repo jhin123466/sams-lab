@@ -515,8 +515,12 @@ def quick_design(req: QuickDesignReq):
 
 
 @app.post("/tools/explore_sams", summary="路线2·完整流程设计：三段物理漏斗（VBM 预选核 → 2D 廉价预筛 → 3D 精算）")
-def explore_sams(req: ExploreReq):
+def explore_sams(req: ExploreReq, on_progress=None):
     """按 DesignBrief 启动三段物理漏斗：第1段按 19 核真 DFT 基准锁定 VBM 可达母核，第2段用 RDKit SA/logP 廉价预筛，第3段对聚焦后的高潜力池跑 xTB+GPU 精算。"""
+    def _emit(msg: str) -> None:
+        if callable(on_progress):
+            on_progress(msg)
+
     cid = f"session_{uuid.uuid4().hex[:6]}"
     goal = req.to_goal(S.load_goal(HERE / "goal_start.json"))
     goal["anchor"] = req.anchor
@@ -530,9 +534,11 @@ def explore_sams(req: ExploreReq):
         selected_cores = [c.strip() for c in req.cores if c and c.strip()]
         funnel_meta["selected_cores"] = selected_cores
 
+    _emit(f"漏斗 1/3：VBM {req.perovskite_vbm:.2f} eV 预选 {len(selected_cores)} 核（{', '.join(selected_cores[:3])}…）")
     goal["allowed_cores"] = selected_cores
     extra_needed = [c for c in selected_cores if c in CR.EXTRA_CORES]
 
+    _emit(f"漏斗 2/3 & 3/3：2D 物理预筛 + 6 线程 xTB/GPU 精算 {req.limit} 个候选（约 25–50s）…")
     out_run, _ = AC._tool_run_campaign_round(
         cid=cid,
         rounds=req.rounds,
@@ -543,6 +549,7 @@ def explore_sams(req: ExploreReq):
         validate=0,
         goal_overrides=goal,
     )
+    _emit("精算完成，正在按 HOMO 先中排序并渲染结构卡片…")
     res = _pack_top_molecules(cid, top_n=req.top_n, goal=goal)
     res["route"] = "explore_sams"
     res["brief"] = req.summary_dict()
@@ -557,14 +564,19 @@ def explore_sams(req: ExploreReq):
 
 
 @app.post("/tools/stepwise_design", summary="路线3·步进协同设计：带持久化会话与三档取代模式的小批量迭代")
-def stepwise_design(req: StepwiseReq):
+def stepwise_design(req: StepwiseReq, on_progress=None):
     """以选定母核、烷基链长与取代模式（symmetric/mono/asymmetric）生成小批量候选并算完物理指标，自动跨轮去重并维护钦点 Shortlist。"""
+    def _emit(msg: str) -> None:
+        if callable(on_progress):
+            on_progress(msg)
+
     import janus_generate as JG
     import scorer
     import structural as ST
 
     CR.register_cores()
     core_name = req.core.strip()
+    _emit(f"正在枚举 {core_name} + {req.chain_carbons}C ({req.substitution_mode}) 候选并去重…")
     base_spec = {
         "core": core_name,
         "chain_carbons": req.chain_carbons,
@@ -685,6 +697,7 @@ def stepwise_design(req: StepwiseReq):
             "error": f"当前会话在 {core_name} + {req.chain_carbons}C ({req.substitution_mode}) 下未筛出未看过的合法新分子，请切换取代模式、放宽排除词或更换母核。",
         }
 
+    _emit(f"正在对 {len(picked_smis)} 个新候选执行 6 线程 GFN2-xTB 与 GPU 物理打分…")
     goal = req.to_goal(S.load_goal(HERE / "goal_start.json"))
     rows = scorer.score_smiles(picked_smis, backend="local")
     for r in rows:
@@ -887,8 +900,12 @@ def score_smiles(req: ScoreReq):
 
 
 @app.post("/tools/run_fast_dft", summary="本机 PySCF 快速真 DFT 单点验真（RI-B3LYP/def2-SVP @ GFN2-xTB）")
-def run_fast_dft(req: FastDFTReq):
+def run_fast_dft(req: FastDFTReq, on_progress=None):
     """对指定 SMILES（最多 3 个）执行本机 PySCF 快速 DFT 单点计算（优先命中真 DFT 缓存），算完后自动回流至真 DFT 库供全局热加载。"""
+    def _emit(msg: str) -> None:
+        if callable(on_progress):
+            on_progress(msg)
+
     for sk in ("pyscf-dft", "sa-score", "mol-logp"):
         p = str(HERE.parent / "skills" / sk)
         if p not in sys.path:
@@ -922,6 +939,7 @@ def run_fast_dft(req: FastDFTReq):
         # def2-SVP 档位优先命中已有真 DFT 真值表（零等待）
         cached_hit = DT.lookup(smi) if (not req.force and req.mode in ("fast", "exact")) else None
         if cached_hit is not None:
+            _emit(f"DFT 验真 {idx}/{len(smis)} ({core})：命中真 DFT 缓存，直接返回真值")
             homo_v = cached_hit["HOMO_eV"]
             lumo_v = cached_hit.get("LUMO_eV")
             gap_v = round(lumo_v - homo_v, 4) if (lumo_v is not None and homo_v is not None) else None
@@ -939,12 +957,14 @@ def run_fast_dft(req: FastDFTReq):
                     "error": "PYSCF_UNAVAILABLE: 当前环境未安装 pyscf，请先执行 pip install pyscf",
                 })
                 continue
+            _emit(f"DFT 验真 {idx}/{len(smis)} ({core})：正在优化 GFN2-xTB 3D 构象…")
             mol3d, xtb_why = xtb_cache.geom(smi, seed=42)
             if mol3d is None:
                 items.append({"rank": idx, "smiles": smi, "core": core, "error": f"XTB_FAILED: {xtb_why}"})
                 continue
             xyz = Chem.MolToXYZBlock(mol3d)
             q_charge = int(Chem.GetFormalCharge(mol))
+            _emit(f"DFT 验真 {idx}/{len(smis)} ({core})：正在运行本机 PySCF ({req.mode}) 单点（约 15–40s）…")
             res, why = PYT.single_point(xyz, mode=req.mode, charge=q_charge)
             if res is None:
                 items.append({"rank": idx, "smiles": smi, "core": core, "error": why or "DFT_FAILED"})
@@ -966,6 +986,7 @@ def run_fast_dft(req: FastDFTReq):
                     gap_eV=gap_v,
                     method=method_lbl,
                 )
+            _emit(f"DFT 验真 {idx}/{len(smis)} ({core})：完成（HOMO {homo_v:.3f} eV, {wall_s}s）")
 
         row = {
             "smiles": smi,

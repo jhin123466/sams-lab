@@ -126,6 +126,7 @@ export interface ToolEvent {
   name: string
   args?: Record<string, unknown>
   status: 'running' | 'done' | 'error'
+  progress?: string
   data?: Record<string, unknown>
 }
 

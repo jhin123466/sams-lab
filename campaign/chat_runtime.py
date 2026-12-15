@@ -299,7 +299,7 @@ OPENAI_TOOLS = [
 ]
 
 
-def _execute_local_tool(name: str, args: dict, brief: dict, session_id: Optional[str]) -> dict:
+def _execute_local_tool(name: str, args: dict, brief: dict, session_id: Optional[str], on_progress=None) -> dict:
     """直接调用 agent_server.py 中已定义的端点函数，确保逻辑 100% 单一来源。"""
     import agent_server as srv
 
@@ -320,12 +320,12 @@ def _execute_local_tool(name: str, args: dict, brief: dict, session_id: Optional
         return srv.quick_design(req)
     if name == "explore_sams":
         req = srv.ExploreReq(**{**merged_brief, **a})
-        return srv.explore_sams(req)
+        return srv.explore_sams(req, on_progress=on_progress)
     if name == "stepwise_design":
         if session_id and not a.get("session_id"):
             a["session_id"] = session_id
         req = srv.StepwiseReq(**{**merged_brief, **a})
-        return srv.stepwise_design(req)
+        return srv.stepwise_design(req, on_progress=on_progress)
     if name == "score_smiles":
         req = srv.ScoreReq(**{**merged_brief, **a})
         return srv.score_smiles(req)
@@ -340,7 +340,7 @@ def _execute_local_tool(name: str, args: dict, brief: dict, session_id: Optional
         return srv.search_mechanism_kb(req)
     if name == "run_fast_dft":
         req = srv.FastDFTReq(**{**merged_brief, **a})
-        return srv.run_fast_dft(req)
+        return srv.run_fast_dft(req, on_progress=on_progress)
     return {"error": f"未知工具: {name}"}
 
 
@@ -689,10 +689,40 @@ def stream_agent_chat(
                     parsed_args = {}
 
                 yield _sse({"type": "tool_start", "name": tname, "args": parsed_args})
-                try:
-                    result = _execute_local_tool(tname, parsed_args, brief, active_session_id)
-                except Exception as exc:                      # noqa: BLE001
-                    result = {"error": f"工具执行失败: {type(exc).__name__}: {str(exc)[:180]}"}
+                import queue as _q
+                import threading as _th
+
+                ev_q: _q.Queue = _q.Queue()
+                res_box: dict[str, Any] = {}
+
+                def _worker() -> None:
+                    try:
+                        res_box["result"] = _execute_local_tool(
+                            tname,
+                            parsed_args,
+                            brief,
+                            active_session_id,
+                            on_progress=lambda m: ev_q.put(("progress", str(m))),
+                        )
+                    except Exception as exc:                  # noqa: BLE001
+                        res_box["result"] = {"error": f"工具执行失败: {type(exc).__name__}: {str(exc)[:180]}"}
+                    finally:
+                        ev_q.put(("done", None))
+
+                worker = _th.Thread(target=_worker, daemon=True)
+                worker.start()
+                while True:
+                    try:
+                        kind, payload = ev_q.get(timeout=10.0)
+                    except _q.Empty:
+                        yield ": keepalive\n\n"
+                        continue
+                    if kind == "progress":
+                        yield _sse({"type": "tool_progress", "name": tname, "message": payload})
+                    elif kind == "done":
+                        break
+                worker.join(timeout=1.0)
+                result = res_box.get("result") or {"error": "工具未返回结果"}
 
                 if isinstance(result, dict) and result.get("session_id"):
                     active_session_id = result["session_id"]

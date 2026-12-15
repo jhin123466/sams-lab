@@ -65,6 +65,7 @@ export interface StreamHandlers {
   onReasoning: (delta: string) => void
   onContent: (delta: string) => void
   onToolStart: (name: string, args: Record<string, unknown>) => void
+  onToolProgress?: (name: string, message: string) => void
   onToolResult: (name: string, data: Record<string, unknown>) => void
   onDone: (sessionId: string | null) => void
   onError: (msg: string) => void
@@ -130,6 +131,7 @@ export async function streamChat(
         if (ev.type === 'reasoning') handlers.onReasoning(ev.delta || '')
         else if (ev.type === 'content') handlers.onContent(ev.delta || '')
         else if (ev.type === 'tool_start') handlers.onToolStart(ev.name, ev.args || {})
+        else if (ev.type === 'tool_progress') handlers.onToolProgress?.(ev.name, ev.message || '')
         else if (ev.type === 'tool_result') handlers.onToolResult(ev.name, ev.data || {})
         else if (ev.type === 'done') handlers.onDone(ev.session_id || null)
         else if (ev.type === 'error') handlers.onError(ev.message || '未知错误')

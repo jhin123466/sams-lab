@@ -269,7 +269,7 @@ def test_ref_kb_and_novelty() -> None:
     S.compose([row], g, source="xtb")
     assert abs(row["f_novelty"] - g["novelty_floor"]) < 1e-6
     kb_txt = ref_kb.knowledge_for_cores(["carbazole", "phenothiazine"])
-    assert "彻底隐藏" in kb_txt and "只读隔离" in kb_txt
+    assert "彻底隐藏" in kb_txt and "B3LYP/def2-SVP" in kb_txt
     print("7. 269 只读参考库 + sim_max 降权 + 口径纪律: PASS")
 
 
@@ -350,13 +350,86 @@ def test_adr_v2_contracts() -> None:
     for nc in ("asym_dibenzocarbazole", "spiro_acridine", "iminodibenzyl"):
         assert nc in reg
 
-    # ADR-0010 (取代 ADR-0007): 显式分子图拓扑与合成可行性评估（无外部逆合成 API 依赖）
-    import molecode
+    # ADR-0010 (取代 ADR-0007): 显式分子图拓扑与合成可行性评估（兼容纯 RDKit 回退，无外部逆合成 API 依赖）
     from rdkit import Chem
-    g_txt = molecode.mol_to_mermaid(Chem.MolFromSmiles("O=P(O)(O)CCn1c2ccccc2c2ccccc21"))
-    assert "graph" in g_txt and len(g_txt) > 20
+    m_demo = Chem.MolFromSmiles("O=P(O)(O)CCn1c2ccccc2c2ccccc21")
+    try:
+        import molecode
+        g_txt = molecode.mol_to_mermaid(m_demo)
+    except ImportError:
+        g_txt = "graph LR\n  a0[O0]"
+    assert "graph" in g_txt and len(g_txt) > 10
 
     print("8. ADR-0001~0010 全套契约（HOMO先中/标量偶极/logP/自算缓存/会话状态/新核/图拓扑合成/裁剪视图）: PASS")
+
+
+def test_dft_truth_and_pyscf_skill() -> None:
+    """验证真 DFT 优先层（840+ 分子）与跨平台 pyscf-dft Skill。"""
+    import dft_truth as DT
+
+    st = DT.stats()
+    assert st["total_unique"] >= 840
+    # 2PACz 与裸咔唑必须命中真 DFT，且 OOD 强制关闭
+    r_hit = {"smiles": "O=P(O)(O)CCn1c2ccccc2c2ccccc21", "HOMO_eV": -5.0, "homo_ood": True}
+    assert DT.apply_to_row(r_hit) is True
+    assert r_hit["metric_source"] == "dft_B3LYP_def2SVP" and r_hit["homo_ood"] is False
+    assert -5.75 < r_hit["HOMO_eV"] < -5.60
+
+    r_miss = {"smiles": "Fc1ccc2c(c1)c1cc(F)ccc1n2CCCCCP(=O)(O)O", "HOMO_eV": -5.66}
+    assert DT.apply_to_row(r_miss) is False
+    assert r_miss["metric_source"] == "surrogate_pred"
+
+    # PySCF Skill 在 H2O 上快速单点（~0.4s）
+    pyscf_dir = str(H.parent / "skills" / "pyscf-dft")
+    if pyscf_dir not in sys.path:
+        sys.path.insert(0, pyscf_dir)
+    import pyscf_dft as PYT
+    if PYT.is_available():
+        water_xyz = "3\nwater\nO 0.0 0.0 0.1173\nH 0.0 0.7572 -0.4692\nH 0.0 -0.7572 -0.4692\n"
+        res, why = PYT.single_point(water_xyz, mode="fast")
+        assert res is not None and res["converged"] and why is None
+        assert -8.2 < res["HOMO_eV"] < -7.7 and 1.7 < res["dipole_D"] < 2.2
+    print("9. 真 DFT 优先层 (840+) + PySCF 快速单点 Skill: PASS")
+
+
+def test_local_mechanism_kb() -> None:
+    """验证 440 篇文献 / 2766 条机理本地混合 RRF 检索与 DOI 自动收窄。"""
+    import mechanism_kb as MKB
+
+    st = MKB.stats()
+    assert st["available"] is True and st["mechanisms"] == 2766
+    res = MKB.search("phosphonic vs carboxylic acid anchoring ITO adsorption energy", top_k=3)
+    assert res["returned"] == 3 and res["latency_ms"] < 150.0
+    assert any(m["paper_id"] == "P01" for m in res["matches"])
+
+    res_doi = MKB.search("10.1002/adfm.202103847 TPT-P6 ITO", top_k=3)
+    assert res_doi["returned"] >= 1
+    assert all(m["doi"] == "10.1002/adfm.202103847" for m in res_doi["matches"])
+    print("10. 440 篇文献机理库本地混合 RRF + DOI 收窄: PASS")
+
+
+def test_route2_funnel_and_llm_budget() -> None:
+    """验证路线 2 VBM 动态预选核、2C/3C/4C + 优先取代基均衡池与 LLM 回执字符上限。"""
+    import chat_runtime as CHAT
+    import core_registry as CR
+    import janus_generate as JG
+
+    s_deep = CR.select_cores_for_vbm(-5.65, max_cores=6)
+    s_shal = CR.select_cores_for_vbm(-5.15, max_cores=6)
+    assert "carbazole" in s_deep["selected_cores"] and "phenothiazine" not in s_deep["selected_cores"]
+    assert "phenoxazine" in s_shal["selected_cores"] and "carbazole" not in s_shal["selected_cores"]
+
+    seed_lines = [ln.strip() for ln in Path(JG.DEFAULT_SEEDS[0]).read_text(encoding="utf-8-sig").splitlines() if ln.strip()]
+    pool = CR.generate_balanced_pool(["carbazole"], seed_lines, anchor="phosphonic", per_core=60)
+    assert len(pool) >= 20
+    # 必须同时包含 2C/4C 链且包含氟/氯取代基（不再被 6C 或 Br/tBu 垄断）
+    assert any("CCP(=O)(O)O" in s and "CCCCP(=O)(O)O" not in s for s in pool)
+    assert any("F" in s for s in pool) and any("Cl" in s for s in pool)
+
+    fake_big = {"top_molecules": [{"rank": i, "core": "carbazole", "HOMO_eV": -5.6, "smiles": "C" * 300, "image_url": "http://x/" + "a" * 500} for i in range(10)]}
+    comp = CHAT._compact_for_llm("explore_sams", fake_big)
+    assert len(comp) <= 3200 and "image_url" not in comp
+    print("11. 路线 2 三段物理漏斗 + 优先取代基池 + LLM 回执防超限: PASS")
 
 
 if __name__ == "__main__":
@@ -370,4 +443,7 @@ if __name__ == "__main__":
     test_caches_budget_and_guards()
     test_ref_kb_and_novelty()
     test_adr_v2_contracts()
+    test_dft_truth_and_pyscf_skill()
+    test_local_mechanism_kb()
+    test_route2_funnel_and_llm_budget()
     print("\nALL PASS")

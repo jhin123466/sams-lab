@@ -367,6 +367,17 @@ export default function App() {
             }
             updateAssistant((m) => ({ ...m, tools: [...(m.tools || []), ev] }))
           },
+          onToolProgress: (name, message) => {
+            updateAssistant((m) => {
+              const tools = [...(m.tools || [])]
+              const idx = [...tools].reverse().findIndex((t) => t.name === name && t.status === 'running')
+              if (idx !== -1) {
+                const realIdx = tools.length - 1 - idx
+                tools[realIdx] = { ...tools[realIdx], progress: message }
+              }
+              return { ...m, tools }
+            })
+          },
           onToolResult: (name, data) => {
             if (typeof data.session_id === 'string' && data.session_id) {
               setSessionId(data.session_id)
@@ -938,8 +949,12 @@ export default function App() {
                                   <FlaskConical className="w-3.5 h-3.5 text-[#0F766E]" />
                                 )}
                                 <span>{TOOL_LABELS[t.name] || t.name}</span>
-                                <span className="font-mono text-[10px] text-slate-400">
-                                  {t.status === 'running' ? '运行中…' : t.status === 'error' ? '异常' : '完成'}
+                                <span className="font-mono text-[10px] text-slate-500">
+                                  {t.status === 'running'
+                                    ? t.progress || '运行中…'
+                                    : t.status === 'error'
+                                      ? '异常'
+                                      : '完成'}
                                 </span>
                               </div>
                               {t.status === 'done' && renderToolArtifact(t)}

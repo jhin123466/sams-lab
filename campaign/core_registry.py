@@ -471,7 +471,8 @@ def generate_balanced_pool(
                     added += 1
             except (ValueError, RuntimeError):
                 pass
-        # 2) 跨类交错对称双取代：每片段仅取远端前 2 组位点 × 2C/3C/4C，确保全部 37 种取代基（F/Cl/Br/CF3/CN/Me/OMe/Ph 等）均进池
+        # 2) 跨类交错对称双取代：常用高价值 SAM 取代基（F/Cl/Me/OMe/CF3/Ph/CN）优先排前，避免 Br/I/tBu 挤占前排；
+        #    每片段取远端前 2 组位点 × 2C/3C/4C，确保全部取代基均进池
         sym_cap = int(per_core * 0.65)
         pairs = list(space.slot_pairs(cname))[:2]
         tiers = space.fragment_tiers()
@@ -484,6 +485,20 @@ def generate_balanced_pool(
                         ordered.append(vals[i])
         else:
             ordered = [f for f in space.substituents if not has_nonaromatic_alkene(f)]
+
+        # 常用高效取代基优先置顶（F, Cl, Me, OMe, CF3, Ph, CN, SMe）
+        _PRIORITY_FRAGS = (
+            "[13CH3]F",
+            "[13CH3]Cl",
+            "C[13CH3]",
+            "CO[13CH3]",
+            "[13CH3]C(F)(F)F",
+            "[13CH3]c1ccccc1",
+            "[13CH3]C#N",
+            "CS[13CH3]",
+        )
+        _prio_rank = {f: idx for idx, f in enumerate(_PRIORITY_FRAGS)}
+        ordered.sort(key=lambda f: _prio_rank.get(f, 999))
 
         for frag in ordered:
             for a, b in pairs:
