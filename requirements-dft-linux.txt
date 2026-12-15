@@ -1,0 +1,2 @@
+# Optional: on-demand fast DFT verification (Linux / macOS / Windows WSL2)
+pyscf>=2.6.0

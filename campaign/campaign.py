@@ -85,7 +85,7 @@ def _settle_pending(b: dict, best_after: float, top1_after: str, dft_mae) -> Non
     })
 
 
-def run(rounds: int = 2, start: str = "goal_r2.json", limit: int = 600,
+def run(rounds: int = 2, start: str = "goal_start.json", limit: int = 600,
         llm_backend: str = "none", llm_kw: dict | None = None,
         cid: str = "c1", source: str | None = None, verbose: bool = True,
         validate: int = 0, dft_basis: str = "def2svp",
@@ -269,7 +269,7 @@ if __name__ == "__main__":
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser()
     ap.add_argument("--rounds", type=int, default=2)
-    ap.add_argument("--start", default="goal_r2.json")
+    ap.add_argument("--start", default="goal_start.json")
     ap.add_argument("--limit", type=int, default=600)
     ap.add_argument("--cid", default="c1")
     ap.add_argument("--source", default=None, choices=(None, "etkdg", "xtb"),

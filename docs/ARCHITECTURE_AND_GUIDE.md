@@ -1,4 +1,4 @@
-# SAMs Lab — 钙钛矿 SAM 自主发现 Agent 架构与使用指南（v3.4）
+# SAMs Lab — 钙钛矿 SAM 自主发现 Agent 架构与使用指南（v3.5）
 
 > 本文档与代码库完全同步，统一领域术语见根目录 [CONTEXT.md](../CONTEXT.md)，全部 10 项架构决策记录见 [docs/adr/](../docs/adr/)。
 
@@ -11,8 +11,8 @@
 - **独立交互前端（`frontend/`）**：React 19 + TypeScript + Vite + Tailwind CSS 单页应用，由 FastAPI 单端口（`http://127.0.0.1:8000`）托管。提供流式思考过程折叠展示、实时 SSE 阶段进度条（`tool_progress` + 10 秒心跳保活）、**物理指标视图**（2D 结构图 + **3Dmol.js 交互式 GFN2-xTB 3D 构象弹窗** + 能级对齐标尺 + 红绿达标状态 + **DFT 真值 / 代理预测** 口径徽章）、19 核交互式选核抽屉、钦点 Shortlist（支持 CSV / 3D SDF / Markdown 导出）、多历史对话管理、分子卡片一键「微调」与「DFT 验真」，以及默认标准 OpenAI 兼容协议（DeepSeek 官方 `deepseek-chat`/`deepseek-reasoner`、OpenAI、OpenRouter、vLLM 等）与可选 Ollama 的自由模型配置与探测。
 - **科研工具后端（`campaign/agent_server.py` + `campaign/chat_runtime.py`）**：FastAPI 服务与流式 Function Calling 引擎，三条设计路线共享同一份结构化 `DesignBrief`（[ADR-0004](../docs/adr/0004-unified-design-brief-and-ref-kb-cache.md)），并由 `campaign/dft_truth.py` 统一把关「已有库/母核真 DFT 优先、新生成分子代理预测」的口径边界。
 - **物理计算与可移植 Skill 层（`skills/`）**：
-  - 电子结构代理：`tm-homo`（基于 821 条 `B3LYP/def2-SVP` 二次微调的 Transformer-M，`val MAE = 0.094 eV`，全库回测 `MAE = 0.035 eV, r = 0.989`）。
-  - 分子偶极代理：`dipole`（基于 `GFN2-xTB` 唯一几何的 `MACE ft821` 标量偶极模型，`MAE = 0.771 D`）。
+  - 电子结构代理：`tm-homo`（基于 821 条 `B3LYP/def2-SVP` 二次微调的 Transformer-M，自动优先 GPU 推理、输入 `ETKDG(seed=42)` 3D 构象；`val MAE = 0.094 eV`，全库回测 `MAE = 0.035 eV, r = 0.989`）。
+  - 分子偶极代理：`dipole`（基于 `GFN2-xTB` 平衡几何的 `MACE ft821` 标量偶极模型，`MAE = 0.771 D`）。
   - 3D 构象、量子化学与物化性质：`conformer3d`（6 线程并行 `GFN2-xTB` + SDF 缓存）、`pyscf-dft`（跨平台本机快速真 DFT 单点 `RI-B3LYP(b3lypg)/def2-SVP @ GFN2-xTB`，算完自动回流真值库）、`mol-logp`（Wildman-Crippen `logP`）、`sa-score`（RDKit SA）、`mol-draw`、`smiles-parse`、`split-core`、`janus-generate`。
 
 ---
@@ -41,7 +41,7 @@
 | **① 快速设计** | `POST /tools/quick_design` | 秒级检索现成或微调候选 | 统一按 `DesignBrief` 检索 **269 只读文献库**（优先命中真 DFT，绝不混入原始杂口径文献能级）与 **821 真 DFT 库**，输出带器件数/PCE 对照与口径徽章的候选卡片 |
 | **② 完整探索** | `POST /tools/explore_sams` | 19 核空间三段物理漏斗寻优 | **漏斗 1**：按 19 核真 DFT 基准自动锁定 VBM 可达 Top 6 母核（保底含抗聚集核，跳过严重偏离核）；**漏斗 2**：纯 RDKit 廉价预筛 `SA / logP / 锚定 / 禁非芳香 C=C`；**漏斗 3**：对聚焦后的 ~30 个高潜力候选跑 6 线程 xTB + GPU 精算，全池落盘且仅回传精简 Top 4 摘要防上下文超限 |
 | **③ 步进协同设计** | `GET /tools/list_core_benchmarks` → `POST /tools/stepwise_design` | **由人选核、小步精修** | 先展示 **19 核全量 `B3LYP/def2-SVP` 真 DFT 基准表与缩略图**，由研究者自选母核、烷基链长（`2C/3C/4C/6C`）与取代模式（`symmetric` / `mono` / `asymmetric`），支持 `strict_subs=True` 纯位点扫描，由 `DesignSession`（[ADR-0005](../docs/adr/0005-stateful-stepwise-design-session.md)）跨轮去重并沉淀 `Shortlist` |
-| **④ 文献机理问答** | `POST /tools/search_mechanism_kb` | **界面/锚定/抗聚集机理解释** | 纯本地三通道混合检索（`char_wb` TF-IDF + 化学感知稀疏 CSR BM25 + 实体/DOI 精确倒排），毫秒级（中位 `7.55 ms`）检索 **440 篇文献 / 2,766 条机理**（64 题实测 `hit@1 = 0.641, hit@5 = 0.922, MRR@10 = 0.761`），输出带 DOI、依据类型与英文原文 Quote 的证据卡片 |
+| **④ 文献机理问答** | `POST /tools/search_mechanism_kb` | **界面/锚定/抗聚集机理解释** | 纯本地三通道混合检索（`char_wb` TF-IDF + 化学感知稀疏 CSR BM25 + 实体/DOI 精确倒排），毫秒级（中位 `7.55 ms`）检索 **439 篇文献 / 2,766 条机理**（64 题实测 `hit@1 = 0.641, hit@5 = 0.922, MRR@10 = 0.761`），输出带 DOI、依据类型与英文原文 Quote 的证据卡片 |
 
 ---
 

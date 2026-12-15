@@ -58,7 +58,11 @@ export const MoleculeCard: React.FC<Props> = ({
 
   const st = item.status
   const title = item.name ? `${item.name} · ${item.core}` : item.core
-  const isDft = item.metric_source === 'dft_B3LYP_def2SVP' || item.source === '821_dft_B3LYP_def2SVP'
+  const isDft =
+    item.metric_source === 'dft_B3LYP_def2SVP' ||
+    item.metric_source === 'dft_B3LYP_def2TZVP' ||
+    item.source === '821_dft_B3LYP_def2SVP'
+  const dftBadge = item.metric_source === 'dft_B3LYP_def2TZVP' ? 'DFT TZVP' : 'DFT 真值'
 
   return (
     <div className="group rounded-xl bg-white border border-[#E4E9F0] shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-[#0B57D0]/40 hover:shadow-[0_4px_14px_rgba(15,23,42,0.06)] transition-all overflow-hidden flex flex-col">
@@ -83,9 +87,9 @@ export const MoleculeCard: React.FC<Props> = ({
           {isDft ? (
             <span
               className="text-[10px] font-mono font-medium px-1.5 py-0.5 rounded-md bg-[#E6F7F5] text-[#0F766E] border border-[#99F6E4]"
-              title="统一 B3LYP/def2-SVP 真 DFT 实算指标（非代理模型预测）"
+              title="统一 B3LYP 真 DFT 实算指标（非代理模型预测）"
             >
-              DFT 真值
+              {dftBadge}
             </span>
           ) : (
             <span
@@ -125,10 +129,20 @@ export const MoleculeCard: React.FC<Props> = ({
           <div className="text-xs text-slate-400 font-mono">无 2D 结构预览</div>
         )}
         {item.source === '269_ref_self_scored' && (
-          <span className="absolute top-2 right-2 text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-900/80 text-white">
-            文献 · {item.n_devices ?? 0}器件
-            {item.pce_best ? ` · ${item.pce_best}%` : ''}
-          </span>
+          <div className="absolute top-2 right-2 flex flex-col items-end gap-1">
+            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-900/80 text-white">
+              文献 · {item.n_devices ?? 0}器件
+              {item.pce_best ? ` · ${item.pce_best}%` : ''}
+            </span>
+            {(item.above_sq_limit || (item.pce_best !== null && item.pce_best !== undefined && item.pce_best > 33.7)) && (
+              <span
+                className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300"
+                title="超过单结钙钛矿 Shockley-Queisser 理论极限（33.7%），原始文献记录含叠层/多结器件数据"
+              >
+                叠层/超SQ限 (&gt;33.7%)
+              </span>
+            )}
+          </div>
         )}
         {item.source === '821_dft_B3LYP_def2SVP' && (
           <span className="absolute top-2 right-2 text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#0B57D0]/90 text-white">

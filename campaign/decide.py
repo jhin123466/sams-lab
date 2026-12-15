@@ -46,6 +46,7 @@ ALLOWED = {
     "logp_margin": (0.5, 4.0),
     "sa_easy": (1.0, 4.0),
     "sa_hard": (3.0, 8.0),
+    "mw_ok": (350.0, 900.0),
     "novelty_ref": (0.60, 0.99),
     "novelty_floor": (0.0, 1.0),
 }
@@ -100,14 +101,17 @@ def patch_for_reason(reason: str, goal: dict) -> dict:
         return {"dipole_window": [_clamp(lo - 0.25, "dipole_window"),
                                  _clamp(hi + 0.25, "dipole_window")]}
     if reason == "f_homo":
-        return {"homo_sigma": _clamp(goal.get("homo_sigma", 0.15) * 1.5, "homo_sigma")}
+        return {"homo_sigma_shallow": _clamp(goal.get("homo_sigma_shallow", 0.18) * 1.35, "homo_sigma_shallow")}
+    if reason == "f_logp":
+        lo, hi = goal.get("logp_window", [2.0, 4.5])
+        return {"logp_window": [_clamp(lo - 0.3, "logp_window"), _clamp(hi + 0.3, "logp_window")]}
     if reason == "f_novelty":
         return {"novelty_ref": _clamp(goal.get("novelty_ref", 0.85) + 0.05, "novelty_ref")}
     if reason == "f_sa":
-        return {"sa_easy": _clamp(goal.get("sa_easy", 3.0) + 0.5, "sa_easy")}
+        return {"sa_easy": _clamp(goal.get("sa_easy", 2.5) + 0.3, "sa_easy")}
     if reason == "f_mw":
         return {"mw_ok": _clamp(goal.get("mw_ok", 550.0) + 50.0, "mw_ok")}
-    return {"homo_sigma": _clamp(goal.get("homo_sigma", 0.15) * 1.5, "homo_sigma")}
+    return {"homo_sigma_shallow": _clamp(goal.get("homo_sigma_shallow", 0.18) * 1.35, "homo_sigma_shallow")}
 
 
 def validate_patch(patch: dict) -> None:

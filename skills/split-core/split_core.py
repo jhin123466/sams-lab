@@ -30,10 +30,10 @@ REASONS = {
     "JOIN_FAILED": "片段拼不回去（标记或价态问题）",
 }
 
-_SIBLING = Path(__file__).resolve().parents[3]          # .../project
-_EVID = _SIBLING / "Perovskite_SAMs_Research" / "tmp" / "2026-12-07_janus_latest" / "evidence"
-_DEFAULT_SEEDS = (_EVID / "fc_seeds68.remote.txt", _EVID / "fc_v3_extra_seeds.remote.txt")
-_DATA = Path(__file__).resolve().parents[2] / "data" / "candidate_pool"
+_REPO = Path(__file__).resolve().parents[2]
+_SEED_DIR = _REPO / "data" / "seeds"
+_DEFAULT_SEEDS = (_SEED_DIR / "fc_seeds68.remote.txt", _SEED_DIR / "fc_v3_extra_seeds.remote.txt")
+_DATA = _REPO / "data" / "candidate_pool"
 
 
 def _ensure_janusfc() -> None:
@@ -43,7 +43,7 @@ def _ensure_janusfc() -> None:
     except ImportError:
         pass
     root = os.environ.get("PEROV_JANUSFC_ROOT")
-    cand = Path(root) if root else _SIBLING / "janus_fc_ga"
+    cand = Path(root) if root else _REPO / "vendor" / "janus_fc_ga"
     if cand.is_dir() and str(cand) not in sys.path:
         sys.path.insert(0, str(cand))
 

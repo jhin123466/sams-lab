@@ -501,7 +501,7 @@ class MechanismIndex:
         return {
             "query": q,
             "total_corpus": len(self.records),
-            "papers_covered": 440,
+            "papers_covered": len(self.paper_postings),
             "returned": len(matches),
             "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
             "engine": "local_hybrid_rrf(char_tfidf+chem_bm25+entity_boost)",
@@ -512,39 +512,47 @@ class MechanismIndex:
 
 
 _INDEX: Optional[MechanismIndex] = None
+_INDEX_LOCK = __import__("threading").Lock()
 
 
 def get_index(force_rebuild: bool = False) -> Optional[MechanismIndex]:
-    """懒加载本地机理索引（命中 .pkl 缓存约 0.15 s；冷构建约 1.2 s）。"""
+    """懒加载本地机理索引（命中 .pkl 缓存约 0.15 s；冷构建约 1.2 s，线程安全原子落盘）。"""
     global _INDEX
     if _INDEX is not None and not force_rebuild:
         return _INDEX
 
-    src, mode = _resolve_corpus_source()
-    if src is None:
-        return None
-    sig = f"{INDEX_SCHEMA_VERSION}:{mode}:{src.name}:{src.stat().st_size}:{int(src.stat().st_mtime)}"
+    with _INDEX_LOCK:
+        if _INDEX is not None and not force_rebuild:
+            return _INDEX
+        src, mode = _resolve_corpus_source()
+        if src is None:
+            return None
+        sig = f"{INDEX_SCHEMA_VERSION}:{mode}:{src.name}:{src.stat().st_size}:{int(src.stat().st_mtime)}"
 
-    if not force_rebuild and INDEX_CACHE_PKL.is_file():
+        if not force_rebuild and INDEX_CACHE_PKL.is_file():
+            try:
+                with INDEX_CACHE_PKL.open("rb") as fh:
+                    cached = pickle.load(fh)
+                if isinstance(cached, MechanismIndex) and cached.source_sig == sig:
+                    _INDEX = cached
+                    return _INDEX
+            except Exception:                             # noqa: BLE001
+                pass
+
+        records = _load_records(src, mode)
+        idx = MechanismIndex(records, sig)
         try:
-            with INDEX_CACHE_PKL.open("rb") as fh:
-                cached = pickle.load(fh)
-            if isinstance(cached, MechanismIndex) and cached.source_sig == sig:
-                _INDEX = cached
-                return _INDEX
-        except Exception:                             # noqa: BLE001
+            import os
+            import uuid
+            INDEX_CACHE_PKL.parent.mkdir(parents=True, exist_ok=True)
+            tmp = INDEX_CACHE_PKL.with_suffix(f".{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
+            with tmp.open("wb") as fh:
+                pickle.dump(idx, fh, protocol=pickle.HIGHEST_PROTOCOL)
+            os.replace(tmp, INDEX_CACHE_PKL)
+        except Exception:                                 # noqa: BLE001
             pass
-
-    records = _load_records(src, mode)
-    idx = MechanismIndex(records, sig)
-    try:
-        INDEX_CACHE_PKL.parent.mkdir(parents=True, exist_ok=True)
-        with INDEX_CACHE_PKL.open("wb") as fh:
-            pickle.dump(idx, fh, protocol=pickle.HIGHEST_PROTOCOL)
-    except Exception:                                 # noqa: BLE001
-        pass
-    _INDEX = idx
-    return _INDEX
+        _INDEX = idx
+        return _INDEX
 
 
 def search(

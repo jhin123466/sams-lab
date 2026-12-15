@@ -7,12 +7,18 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CACHE = HERE / "cache" / "score_cache.json"
+_LOCK = threading.Lock()
 
-PHYS_COLS = ("HOMO_eV", "dipole_raw_D", "dipole_xtb_D", "SA", "MW", "f_sym", "sim_max")
+PHYS_COLS = (
+    "HOMO_eV", "dipole_raw_D", "dipole_xtb_D", "axial_cos",
+    "logP", "SA", "MW", "f_sym", "sim_max", "nearest_known",
+)
 
 
 def _key(backend: str, model_version: str, smiles: str) -> str:
@@ -30,7 +36,7 @@ def load(path: Path = CACHE) -> dict:
 
 def save(data: dict, path: Path = CACHE) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".json.tmp")
+    tmp = path.with_suffix(f".{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=0), encoding="utf-8")
     os.replace(tmp, path)
 
@@ -55,16 +61,17 @@ def get_many(smiles_list: list[str], backend: str, model_version: str,
 def put_many(rows: list[dict], backend: str, model_version: str,
              path: Path = CACHE) -> int:
     """只缓存无 error 且拿到了 HOMO_eV 的行。"""
-    db = load(path)
-    added = 0
-    for r in rows:
-        if r.get("error") or r.get("HOMO_eV") in (None, ""):
-            continue
-        s = r.get("smiles")
-        if not s:
-            continue
-        db[_key(backend, model_version, s)] = {c: r.get(c, "") for c in PHYS_COLS}
-        added += 1
-    if added:
-        save(db, path)
-    return added
+    with _LOCK:
+        db = load(path)
+        added = 0
+        for r in rows:
+            if r.get("error") or r.get("HOMO_eV") in (None, ""):
+                continue
+            s = r.get("smiles")
+            if not s:
+                continue
+            db[_key(backend, model_version, s)] = {c: r.get(c, "") for c in PHYS_COLS}
+            added += 1
+        if added:
+            save(db, path)
+        return added

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -21,6 +22,13 @@ from rdkit import Chem
 
 HERE = Path(__file__).resolve().parent
 SESSIONS_DIR = HERE / "sessions"
+_LOCK = threading.Lock()
+
+
+def _sanitize_id(session_id: Optional[str]) -> str:
+    raw = (session_id or "").strip()
+    safe = "".join(c for c in raw if c.isalnum() or c in ("_", "-"))[:48]
+    return safe or f"sw_{uuid.uuid4().hex[:8]}"
 
 
 def _canon(smi: str) -> str:
@@ -32,10 +40,7 @@ def _canon(smi: str) -> str:
 
 
 def _path(session_id: str, base_dir: Path = SESSIONS_DIR) -> Path:
-    safe = "".join(c for c in session_id if c.isalnum() or c in ("_", "-"))[:48]
-    if not safe:
-        safe = f"sw_{uuid.uuid4().hex[:8]}"
-    return base_dir / f"{safe}.json"
+    return base_dir / f"{_sanitize_id(session_id)}.json"
 
 
 def load_session(session_id: str, base_dir: Path = SESSIONS_DIR) -> Optional[dict]:
@@ -49,13 +54,15 @@ def load_session(session_id: str, base_dir: Path = SESSIONS_DIR) -> Optional[dic
 
 
 def save_session(sess: dict, base_dir: Path = SESSIONS_DIR) -> Path:
-    base_dir.mkdir(parents=True, exist_ok=True)
-    sess["updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    p = _path(sess["session_id"], base_dir)
-    tmp = p.with_suffix(f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(sess, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, p)
-    return p
+    with _LOCK:
+        base_dir.mkdir(parents=True, exist_ok=True)
+        sess["session_id"] = _sanitize_id(sess.get("session_id"))
+        sess["updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        p = _path(sess["session_id"], base_dir)
+        tmp = p.with_suffix(f".{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
+        tmp.write_text(json.dumps(sess, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, p)
+        return p
 
 
 def load_or_create(session_id: Optional[str], brief: dict, base_spec: dict,
@@ -66,7 +73,7 @@ def load_or_create(session_id: Optional[str], brief: dict, base_spec: dict,
             existing["brief"] = brief
             existing["base_spec"] = base_spec
             return existing
-    sid = (session_id or f"sw_{uuid.uuid4().hex[:8]}").strip()
+    sid = _sanitize_id(session_id)
     now = time.strftime("%Y-%m-%d %H:%M:%S")
     return {
         "session_id": sid,
@@ -86,9 +93,10 @@ def load_or_create(session_id: Optional[str], brief: dict, base_spec: dict,
 
 def apply_feedback(sess: dict, *,
                    pin_smiles: list[str] | None = None,
+                   unpin_smiles: list[str] | None = None,
                    reject_smiles: list[str] | None = None,
                    reject_motifs: list[str] | None = None) -> dict:
-    """将本轮用户钦点（pin）与否决（reject）写入会话记忆。"""
+    """将本轮用户钦点（pin）、仅移出短名单（unpin）与明确否决（reject）写入会话记忆。"""
     shortlist_by_can = {_canon(x["smiles"]): x for x in sess.get("shortlist") or [] if x.get("smiles")}
     cache = sess.get("items_cache") or {}
 
@@ -101,6 +109,11 @@ def apply_feedback(sess: dict, *,
             item["smiles"] = can
             item["pinned_round"] = sess.get("round", 0)
             shortlist_by_can[can] = item
+
+    for smi in (unpin_smiles or []):
+        can = _canon(smi)
+        if can:
+            shortlist_by_can.pop(can, None)
 
     rej_smis = set(sess.get("rejected_smiles") or [])
     for smi in (reject_smiles or []):

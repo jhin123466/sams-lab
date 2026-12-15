@@ -443,7 +443,7 @@ def main() -> int:
     ap.add_argument("--in", dest="inp", type=Path, help="输入 CSV（需 smiles 列）")
     ap.add_argument("--rescore", type=Path, help="已有打分行，只重算 fitness")
     ap.add_argument("--out", type=Path)
-    ap.add_argument("--goal", type=Path, default=HERE / "goal.json")
+    ap.add_argument("--goal", type=Path, default=HERE / "goal_start.json")
     ap.add_argument("--tag", default="score")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--xtb-dipole", action="store_true", help="本地补 xTB 几何偶极（~7 s/个）")

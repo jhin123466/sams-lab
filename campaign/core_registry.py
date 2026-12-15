@@ -357,9 +357,10 @@ def enumerate_mode(space, core: str, chains: list[str], mode: str = "symmetric",
         pairs = list(space.slot_pairs(core))
         if not pairs:
             return
+        # 外层按远端位点优先级轮转、内层遍历跨类取代基，确保未指定 preferred_subs 时前 10 个具备化学多样性
         n = 0
-        for frag in ordered:
-            for a, b in pairs:
+        for a, b in pairs:
+            for frag in ordered:
                 for ch in chains:
                     yield Candidate(core, tuple(sorted({N_SLOT: ch, a: frag, b: frag}.items())))
                     n += 1
@@ -372,8 +373,8 @@ def enumerate_mode(space, core: str, chains: list[str], mode: str = "symmetric",
         if n_idx is not None:
             ring_slots.sort(key=lambda s: -float(dmat[int(s[1:])][n_idx]))
         n = 0
-        for frag in ordered:
-            for slot in ring_slots:
+        for slot in ring_slots:
+            for frag in ordered:
                 for ch in chains:
                     yield Candidate(core, tuple(sorted({N_SLOT: ch, slot: frag}.items())))
                     n += 1

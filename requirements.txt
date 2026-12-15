@@ -10,7 +10,5 @@ pillow>=10.0.0
 torch>=2.2.0
 ase>=3.23.0
 mace-torch>=0.3.6
-pyscf>=2.6.0
 langgraph>=0.2.0
 openai>=1.40.0
-selfies>=2.1.0

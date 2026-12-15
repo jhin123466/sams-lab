@@ -33,7 +33,7 @@ GROUP_CODES = {
     "C": "Me", "CC": "Et", "C(C)(C)C": "tBu", "C(F)(F)F": "CF3",
     "O": "OH", "OC": "OMe", "OCC": "OEt", "OC(F)(F)F": "OCF3",
     "C#N": "CN", "SC": "SMe", "N(C)C": "NMe2", "[N+](=O)[O-]": "NO2",
-    "C(=O)O": "COOH", "C(F)(F)F": "CF3", "S(C)(=O)=O": "SO2Me",
+    "C(=O)O": "COOH", "S(C)(=O)=O": "SO2Me",
 }
 RING_CODES = {
     "c1ccccc1": "Ph", "c1cccs1": "Th", "c1ccsc1": "Th", "c1ccoc1": "Fu",
@@ -266,13 +266,29 @@ def build(learn_source=None, extra=None) -> dict:
     return table
 
 
+_LOAD_MTIME: float = -1.0
+_LOAD_CACHE: dict = {}
+_BY_SMILES: dict[str, str] = {}
+_BY_NAME: dict[str, str] = {}
+
+
 def load() -> dict:
+    global _LOAD_MTIME, _LOAD_CACHE, _BY_SMILES, _BY_NAME
     if not TABLE.is_file():
         return {}
-    return json.loads(TABLE.read_text(encoding="utf-8"))
+    mt = TABLE.stat().st_mtime
+    if mt == _LOAD_MTIME and _LOAD_CACHE:
+        return _LOAD_CACHE
+    data = json.loads(TABLE.read_text(encoding="utf-8"))
+    _LOAD_CACHE = data
+    _BY_SMILES = {e["smiles"]: e["name"] for e in data.values() if e.get("smiles") and e.get("name")}
+    _BY_NAME = {e["name"]: e["smiles"] for e in data.values() if e.get("name") and e.get("smiles")}
+    _LOAD_MTIME = mt
+    return _LOAD_CACHE
 
 
 def save(table: dict) -> None:
+    global _LOAD_MTIME
     uniq = {}
     for e in table.values():
         if e["name"] in uniq:
@@ -280,6 +296,7 @@ def save(table: dict) -> None:
             e["needs_name"] = True
         uniq[e["name"]] = e
     TABLE.write_text(json.dumps(table, ensure_ascii=False, indent=1), encoding="utf-8")
+    _LOAD_MTIME = -1.0
 
 
 def name_of(frag_smiles: str) -> str | None:
@@ -287,18 +304,14 @@ def name_of(frag_smiles: str) -> str | None:
     std = _canon(_dummy(frag_smiles))
     if std is None:
         return None
-    for e in load().values():
-        if e["smiles"] == std:
-            return e["name"]
-    return None
+    load()
+    return _BY_SMILES.get(std)
 
 
 def resolve(name: str) -> str | None:
     """名字 -> 结构。只认精确匹配，不做模糊。"""
-    for e in load().values():
-        if e["name"] == name:
-            return e["smiles"]
-    return None
+    load()
+    return _BY_NAME.get(name)
 
 
 if __name__ == "__main__":

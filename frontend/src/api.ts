@@ -70,7 +70,7 @@ export async function downloadShortlistExport(items: MoleculeItem[], fmt: 'csv' 
 
 export async function updateSessionShortlist(
   sessionId: string,
-  payload: { pin_smiles?: string[]; reject_smiles?: string[]; reject_motifs?: string[] },
+  payload: { pin_smiles?: string[]; unpin_smiles?: string[]; reject_smiles?: string[]; reject_motifs?: string[] },
 ): Promise<{ shortlist: MoleculeItem[]; rejected_motifs: string[] }> {
   const res = await fetch('/tools/update_shortlist', {
     method: 'POST',
@@ -134,15 +134,10 @@ export async function streamChat(
   const decoder = new TextDecoder('utf-8')
   let buf = ''
 
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    buf += decoder.decode(value, { stream: true })
-    const parts = buf.split('\n\n')
-    buf = parts.pop() || ''
-
-    for (const part of parts) {
-      const line = part.trim()
+  const processBlock = (part: string) => {
+    const lines = part.split(/\r?\n/)
+    for (const rawLine of lines) {
+      const line = rawLine.trim()
       if (!line.startsWith('data:')) continue
       const raw = line.slice(5).trim()
       if (!raw) continue
@@ -158,6 +153,21 @@ export async function streamChat(
       } catch {
         // ignore partial json
       }
+    }
+  }
+
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) {
+      buf += decoder.decode()
+      if (buf.trim()) processBlock(buf)
+      break
+    }
+    buf += decoder.decode(value, { stream: true })
+    const parts = buf.split(/\r?\n\r?\n/)
+    buf = parts.pop() || ''
+    for (const part of parts) {
+      processBlock(part)
     }
   }
 }

@@ -34,7 +34,7 @@ export interface MoleculeItem {
   sim_max?: number | null
   nearest_known?: string
   homo_ood?: boolean
-  metric_source?: 'dft_B3LYP_def2SVP' | 'surrogate_pred'
+  metric_source?: 'dft_B3LYP_def2SVP' | 'dft_B3LYP_def2TZVP' | 'surrogate_pred'
   dft_source?: string
   LUMO_eV?: number | null
   gap_eV?: number | null
@@ -47,6 +47,8 @@ export interface MoleculeItem {
   n_devices?: number
   pce_median?: number | null
   pce_best?: number | null
+  architecture?: string
+  above_sq_limit?: boolean
   source?: string
 }
 

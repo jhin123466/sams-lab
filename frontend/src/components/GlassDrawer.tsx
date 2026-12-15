@@ -35,6 +35,7 @@ import { EnergyAlignmentBar } from './EnergyAlignmentBar'
 export type DrawerTab = 'cores' | 'shortlist' | 'history' | 'settings'
 
 const QUICK_ENDPOINTS: { label: string; provider: 'openai' | 'ollama'; base_url: string; sampleModel: string }[] = [
+  { label: 'Intern-S1 书生科学大模型', provider: 'openai', base_url: 'https://chat.intern-ai.org.cn/api/v1', sampleModel: 'intern-s1' },
   { label: 'DeepSeek 官方 Chat', provider: 'openai', base_url: 'https://api.deepseek.com/v1', sampleModel: 'deepseek-chat' },
   { label: 'DeepSeek 思考模型', provider: 'openai', base_url: 'https://api.deepseek.com/v1', sampleModel: 'deepseek-reasoner' },
   { label: 'OpenAI 官方', provider: 'openai', base_url: 'https://api.openai.com/v1', sampleModel: 'gpt-4o' },
@@ -58,6 +59,8 @@ interface Props {
   onUpdateProfile: (profile: ModelProfile) => void
   onAddProfile: (profile: ModelProfile) => void
   onDeleteProfile: (id: string) => void
+  sessionOnlyKeys: boolean
+  onToggleSessionOnlyKeys: (v: boolean) => void
   onLaunchCore: (core: string, chainC: number, mode: SubstitutionMode) => void
   onRemoveShortlist: (smiles: string) => void
   onBatchRetro: (smilesList: string[]) => void
@@ -84,6 +87,8 @@ export const GlassDrawer: React.FC<Props> = ({
   onUpdateProfile,
   onAddProfile,
   onDeleteProfile,
+  sessionOnlyKeys,
+  onToggleSessionOnlyKeys,
   onLaunchCore,
   onRemoveShortlist,
   onBatchRetro,
@@ -553,9 +558,20 @@ export const GlassDrawer: React.FC<Props> = ({
                   </div>
 
                   <div>
-                    <label className="block text-[11px] text-slate-500 mb-1">
-                      API Key（仅存本机浏览器；内置预设留空自动继承已配凭据）
-                    </label>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="text-[11px] text-slate-500">
+                        API Key（{sessionOnlyKeys ? '仅存当前会话，关闭标签即清' : '仅存本机浏览器'}）
+                      </label>
+                      <label className="inline-flex items-center gap-1 text-[10px] text-slate-500 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={sessionOnlyKeys}
+                          onChange={(e) => onToggleSessionOnlyKeys(e.target.checked)}
+                          className="accent-[#0B57D0] w-3 h-3"
+                        />
+                        仅本次会话
+                      </label>
+                    </div>
                     <div className="flex items-center gap-1.5">
                       <input
                         type={showKey ? 'text' : 'password'}
@@ -668,8 +684,8 @@ export const GlassDrawer: React.FC<Props> = ({
                   </div>
                   <input
                     type="range"
-                    min={-6.2}
-                    max={-5.0}
+                    min={-6.8}
+                    max={-4.5}
                     step={0.01}
                     value={brief.perovskite_vbm}
                     onChange={(e) => onBriefChange({ ...brief, perovskite_vbm: Number(parseFloat(e.target.value).toFixed(2)) })}
@@ -686,8 +702,12 @@ export const GlassDrawer: React.FC<Props> = ({
                     <input
                       type="number"
                       step={0.2}
-                      value={brief.dipole_min}
-                      onChange={(e) => onBriefChange({ ...brief, dipole_min: parseFloat(e.target.value) || 0 })}
+                      defaultValue={brief.dipole_min}
+                      key={`dmin_${brief.dipole_min}`}
+                      onBlur={(e) => {
+                        const v = parseFloat(e.target.value)
+                        if (Number.isFinite(v)) onBriefChange({ ...brief, dipole_min: v })
+                      }}
                       className="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border border-slate-200 bg-[#F7F9FB]"
                     />
                   </div>
@@ -696,8 +716,12 @@ export const GlassDrawer: React.FC<Props> = ({
                     <input
                       type="number"
                       step={0.2}
-                      value={brief.dipole_max}
-                      onChange={(e) => onBriefChange({ ...brief, dipole_max: parseFloat(e.target.value) || 4 })}
+                      defaultValue={brief.dipole_max}
+                      key={`dmax_${brief.dipole_max}`}
+                      onBlur={(e) => {
+                        const v = parseFloat(e.target.value)
+                        if (Number.isFinite(v)) onBriefChange({ ...brief, dipole_max: v })
+                      }}
                       className="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border border-slate-200 bg-[#F7F9FB]"
                     />
                   </div>
@@ -709,8 +733,12 @@ export const GlassDrawer: React.FC<Props> = ({
                     <input
                       type="number"
                       step={0.2}
-                      value={brief.logp_min}
-                      onChange={(e) => onBriefChange({ ...brief, logp_min: parseFloat(e.target.value) || 0 })}
+                      defaultValue={brief.logp_min}
+                      key={`lpmin_${brief.logp_min}`}
+                      onBlur={(e) => {
+                        const v = parseFloat(e.target.value)
+                        if (Number.isFinite(v)) onBriefChange({ ...brief, logp_min: v })
+                      }}
                       className="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border border-slate-200 bg-[#F7F9FB]"
                     />
                   </div>
@@ -719,8 +747,12 @@ export const GlassDrawer: React.FC<Props> = ({
                     <input
                       type="number"
                       step={0.2}
-                      value={brief.logp_max}
-                      onChange={(e) => onBriefChange({ ...brief, logp_max: parseFloat(e.target.value) || 4.5 })}
+                      defaultValue={brief.logp_max}
+                      key={`lpmax_${brief.logp_max}`}
+                      onBlur={(e) => {
+                        const v = parseFloat(e.target.value)
+                        if (Number.isFinite(v)) onBriefChange({ ...brief, logp_max: v })
+                      }}
                       className="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border border-slate-200 bg-[#F7F9FB]"
                     />
                   </div>
@@ -746,8 +778,12 @@ export const GlassDrawer: React.FC<Props> = ({
                       step={0.1}
                       min={1.5}
                       max={4.5}
-                      value={brief.sa_max}
-                      onChange={(e) => onBriefChange({ ...brief, sa_max: parseFloat(e.target.value) || 2.5 })}
+                      defaultValue={brief.sa_max}
+                      key={`sa_${brief.sa_max}`}
+                      onBlur={(e) => {
+                        const v = parseFloat(e.target.value)
+                        if (Number.isFinite(v)) onBriefChange({ ...brief, sa_max: v })
+                      }}
                       className="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border border-slate-200 bg-[#F7F9FB]"
                     />
                   </div>

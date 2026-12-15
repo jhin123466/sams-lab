@@ -59,7 +59,7 @@ export const CorePickerGrid: React.FC<Props> = ({ cores, compact = false, onLaun
                   </span>
                   {isProxy ? (
                     <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200/80">
-                      待补 G16 (本机估算)
+                      代理估算 (待补 DFT)
                     </span>
                   ) : (
                     <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#E6F7F5] text-[#0F766E]">

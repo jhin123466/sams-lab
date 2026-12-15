@@ -11,17 +11,17 @@ An interactive human-in-the-loop discovery platform for self-assembled monolayer
    - Molecular dipole window (`2.0–4.0 D`, scalar `MACE ft821` on `GFN2-xTB` equilibrium geometry), two-sided wettability window (`logP 2.0–4.5`), fixed phosphonic/carboxylic anchors, and `SA <= 2.5` fast synthesis gate.
 2. **Strict DFT Truth vs. Surrogate Provenance Boundary**
    - **19 aromatic cores** (planar, angular isomers including true `[c,g]` 4PADCB & `[a,c]` A-4PADCB, plus 3D spiro/butterfly anti-aggregation cores) — **100% precomputed at `B3LYP/def2-SVP @ GFN2-xTB`**.
-   - **821 unified DFT library** + **269 read-only literature SAM reference library** (strictly isolated from generation seeds; never mixes heterogeneous literature HOMO/LUMO values).
-   - Every candidate card explicitly displays a **`DFT 真值`** (B3LYP/def2-SVP truth hit) or **`代理预测`** (surrogate prediction) badge.
+   - **821 unified DFT library** + **269 read-only literature SAM reference library** (100% unified `RI-B3LYP(b3lypg)/def2-SVP @ GFN2-xTB` true DFT overwrite; total **944 unique DFT truth molecules**; never mixes heterogeneous literature HOMO/LUMO values; Shockley–Queisser `>33.7%` tandem PCEs explicitly flagged).
+   - Every candidate card explicitly displays a **`DFT 真值`** (B3LYP/def2-SVP truth hit) or **`代理预测`** (surrogate prediction, with OOD calibration alerts for `SO2Me / CF3 / CN / N`) badge.
 3. **Four Main Interactive Workflows**
    - **① Quick Design**: Instant lookup across the 269 literature library and 821 DFT library.
-   - **② Full Exploration**: 3-stage physical funnel across 19 cores (VBM-reachable DFT core pre-selection → cheap RDKit 2D SA/logP pre-filter → focused xTB+GPU scoring with compact LLM receipts to prevent context overflow).
+   - **② Full Exploration**: 3-stage physical funnel across 19 cores (VBM-reachable DFT core pre-selection → 11 chemical hard rules + cheap RDKit 2D SA/logP pre-filter → focused xTB+GPU scoring with strictly valid JSON LLM receipts).
    - **③ Stepwise Co-Design**: User-selected core from the 19-core DFT benchmark drawer, alkyl chain length (`2C/3C/4C/6C`), substitution mode (`symmetric` / `mono` / `asymmetric`), strict positional scanning (`strict_subs`), cross-round deduplication (`DesignSession`), and curated `Shortlist`.
-   - **④ Local Literature Mechanism KB (`search_mechanism_kb`)**: Pure-CPU hybrid RRF retrieval (`char_wb` TF-IDF + chemical-aware vectorized Sparse BM25 + entity/DOI boost) over **440 papers / 2,766 structured mechanisms** (`565 KB` compact corpus, **7.55 ms** median latency, `hit@1 = 0.641`, `hit@5 = 0.922`, `MRR@10 = 0.761`), rendering DOI-linked evidence cards with verbatim quotes and measured/calculated basis badges.
-   - **⑤ On-Demand Local Fast DFT (`run_fast_dft` via `skills/pyscf-dft`)**: Native cross-platform PySCF single-point verification (`RI-B3LYP(b3lypg)/def2-SVP @ GFN2-xTB`, ~15–45 s/mol on CPU, `0.0003 eV` diff vs Gaussian 16 on carbazole). Results auto-write into the DFT truth layer and permanently upgrade cards from `代理预测` to **`DFT 真值`**.
-4. **Standalone Modern UI + Flexible OpenAI-Compatible & Ollama Backends**
-   - Single-port React + TypeScript + Tailwind SPA (`http://127.0.0.1:8000`) with streaming reasoning display, real-time SSE stage progress indicators, interactive **3Dmol.js** `GFN2-xTB` conformer viewer modal, energy alignment rulers, 19-core picker, one-click card refinement, multi-thread conversation history, and **CSV / GFN2-xTB 3D SDF** Shortlist export.
-   - Standard **OpenAI-compatible** default (`deepseek-chat` / `deepseek-reasoner` at `https://api.deepseek.com/v1` with full `reasoning_content` multi-turn tool-call preservation, OpenAI, OpenRouter, vLLM, DashScope, etc.) plus optional **Ollama** (local or cloud) with live model discovery.
+   - **④ Local Literature Mechanism KB (`search_mechanism_kb`)**: Pure-CPU hybrid RRF retrieval (`char_wb` TF-IDF + chemical-aware vectorized Sparse BM25 + entity/DOI boost) over **439 papers / 2,766 structured mechanisms** (`565 KB` compact corpus, **7.55 ms** median latency, `hit@1 = 0.641`, `hit@5 = 0.922`, `MRR@10 = 0.761`), rendering DOI-linked evidence cards with verbatim quotes and measured/calculated basis badges.
+   - **⑤ On-Demand Fast DFT (`run_fast_dft` via `skills/pyscf-dft`)**: Native PySCF single-point verification (`RI-B3LYP(b3lypg)/def2-SVP @ GFN2-xTB`, ~15–45 s/mol on Linux/macOS/WSL2 CPU, `0.0003 eV` diff vs Gaussian 16 on carbazole). Results auto-write into both the DFT truth layer and calibration ledger (`dft_ledger.csv` / `homo_family_cal.json`).
+4. **Standalone Modern UI + General/Specialist Synergy + Flexible Backends**
+   - Single-port React + TypeScript + Tailwind SPA (`http://127.0.0.1:8000`) with streaming reasoning display, real-time SSE stage progress indicators, **General / Specialist / Physics-Guard role badges**, offline **3Dmol.js** `GFN2-xTB` conformer viewer modal, energy alignment rulers, 19-core picker, one-click card refinement, multi-thread conversation history, and **CSV / GFN2-xTB 3D SDF** Shortlist export.
+   - Standard **OpenAI-compatible** defaults (**Intern-S1** scientific foundation model + **DeepSeek** `deepseek-chat` / `deepseek-reasoner` with full `reasoning_content` multi-turn tool-call preservation, OpenAI, OpenRouter, vLLM, DashScope, etc.) plus optional **Ollama** (local or cloud) with live model discovery.
 
 ![Quick Design Cards](docs/assets/03_quick_design_cards.png)
 
@@ -92,12 +92,20 @@ sams-lab/
 │   ├── core_registry.py # 19 aromatic cores, tiered substitution modes, alkene filter
 │   └── data/            # 19-core DFT benchmarks, 821 DFT library, 269 self-scored cache
 ├── frontend/            # React 19 + TypeScript + Vite + Tailwind SPA (+ prebuilt dist/)
-├── skills/              # Modular, device-agnostic chemistry skills (tm-homo, dipole, xtb, g16, etc.)
+├── skills/              # Modular, device-agnostic chemistry skills (tm-homo, dipole, conformer3d, pyscf-dft, etc.)
 ├── models/              # Surrogate checkpoints (Git LFS: Transformer-M HOMO + MACE dipole)
 ├── vendor/              # Minimal vendored Transformer-M & fixed-core enumeration modules
 ├── data/                # 269 read-only literature SAM reference table & fixed-core seeds
-├── docs/                # Architecture guide (v3.1) & 10 Architecture Decision Records (ADRs)
+├── docs/                # Architecture guide (v3.5) & 10 Architecture Decision Records (ADRs)
 └── CONTEXT.md           # Domain ubiquitous language & glossary
+```
+
+## Optional Local PySCF DFT (Linux / macOS / WSL2)
+
+Core `requirements.txt` stays 100% cross-platform (Windows / macOS / Linux). To enable on-demand `POST /tools/run_fast_dft`, install `pyscf` in Linux, macOS, or Windows WSL2:
+
+```bash
+pip install -r requirements-dft-linux.txt
 ```
 
 ## Documentation

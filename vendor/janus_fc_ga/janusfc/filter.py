@@ -52,6 +52,39 @@ BANS = [("P=C", "[P]=[#6]"), ("P#C", "[P]#[#6]"), ("P-N", "[P]-[N]"),
 BANS = [(n, Chem.MolFromSmarts(s)) for n, s in BANS]
 
 
+def check_anchor_smarts(mol, anchor: str = "phosphonic") -> bool:
+    """用精确 RDKit SMARTS 校验膦酸/羧酸锚定基团（彻底排除酯类、碳酸酯与混杂双锚定）。"""
+    if mol is None:
+        return False
+    anc = (anchor or "any").strip().lower()
+    n_pa = len(mol.GetSubstructMatches(PHOSPHONIC))
+    n_ca = len(mol.GetSubstructMatches(CARBOXYLIC))
+    if anc in ("phosphonic", "pa"):
+        return n_pa == 1 and n_ca == 0
+    if anc in ("carboxylic", "ca"):
+        return n_ca == 1 and n_pa == 0
+    return (n_pa == 1 and n_ca == 0) or (n_ca == 1 and n_pa == 0)
+
+
+def check_hard_rules(mol_or_smi, anchor: str = "phosphonic", max_heavy: int = 68):
+    """统一执行全部 11 条化学硬约束（锚定纯度、禁用不稳定键、烯胺、电中性、重原子上限）。"""
+    mol = Chem.MolFromSmiles(mol_or_smi) if isinstance(mol_or_smi, str) else mol_or_smi
+    if mol is None:
+        return False, "BAD_SMILES"
+    if not check_anchor_smarts(mol, anchor=anchor):
+        return False, f"ANCHOR_{anchor}"
+    for name, patt in BANS:
+        if patt is not None and mol.HasSubstructMatch(patt):
+            return False, f"BAN_{name}"
+    if ENAMINE is not None and mol.HasSubstructMatch(ENAMINE):
+        return False, "BAN_ENAMINE"
+    if any(a.GetFormalCharge() != 0 for a in mol.GetAtoms()):
+        return False, "CHARGED"
+    if max_heavy and mol.GetNumHeavyAtoms() > max_heavy:
+        return False, "TOO_HEAVY"
+    return True, "OK"
+
+
 def identify_core(mol):
     """最具体优先：环数多的核先试。返回 (core_name, match_tuple) 或 (None, None)。"""
     for name in CORE_ORDER:
@@ -267,7 +300,7 @@ def learn_whitelists(seed_smiles):
 
 
 def make_core_family_filter(seed_file, extra_smiles_file=None, max_heavy=None,
-                            verbose=True, pairwise_symmetric=False):
+                            verbose=True, pairwise_symmetric=False, anchor="phosphonic"):
     seeds = [l.strip() for l in open(seed_file) if l.strip()]
     learn_src = list(seeds)
     if extra_smiles_file:
@@ -289,20 +322,12 @@ def make_core_family_filter(seed_file, extra_smiles_file=None, max_heavy=None,
         core = r["core"]; spec = CORE_REGISTRY[core]
         ring_subs = r["ring_subs"]; n_branches = r["n_branches"]
 
-        if len(mol.GetSubstructMatches(PHOSPHONIC)) != 1:
+        ok_hr, _ = check_hard_rules(mol, anchor=anchor, max_heavy=min(cap, spec["heavy_cap"] + 20))
+        if not ok_hr:
             return False
-        if mol.HasSubstructMatch(CARBOXYLIC):
+        if len(n_branches) != 1:
             return False
-        for _, patt in BANS:
-            if patt is not None and mol.HasSubstructMatch(patt):
-                return False
-        if mol.HasSubstructMatch(ENAMINE):
-            return False
-        if any(a.GetFormalCharge() != 0 for a in mol.GetAtoms()):
-            return False
-        if mol.GetNumHeavyAtoms() > min(cap, spec["heavy_cap"] + 20):
-            return False
-        if len(n_branches) != 1 or n_branches[0] not in CHAINS:
+        if anchor in ("phosphonic", "pa") and n_branches[0] not in CHAINS:
             return False
 
         sites = spec["sites"]

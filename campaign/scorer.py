@@ -58,9 +58,13 @@ def _blank(smi: str, err: str = "") -> dict:
 # ------------------------------------------------------------------ 后端
 
 def _backend_ft(smiles_list, tag: str = "job", ft_head: str | None = None, **kw) -> list:
-    """远端 GPU：FT-TM HOMO + MACE 偶极 + SA + MW + f_sym + sim_max。"""
-    sys.path.insert(0, str(HERE))
-    from remote_exec import ALL_WHAT, DEFAULT_FT_HEAD, score as liu_score
+    """可选远端打分后端（需自行配置远端执行器；单机/开源部署默认使用 local）。"""
+    if str(HERE) not in sys.path:
+        sys.path.insert(0, str(HERE))
+    try:
+        from remote_exec import ALL_WHAT, DEFAULT_FT_HEAD, score as liu_score
+    except ImportError as exc:
+        raise RuntimeError("未配置远端打分后端（remote_exec 不存在），请使用 backend='local'。") from exc
 
     head = DEFAULT_FT_HEAD if ft_head is None else ft_head
     rows = liu_score(list(smiles_list), what=ALL_WHAT, tag=tag, ft_head=head)

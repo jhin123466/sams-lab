@@ -22,7 +22,6 @@ import random
 from dataclasses import dataclass
 from typing import Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
-import selfies as sf
 from rdkit import Chem, RDLogger
 
 from janusfc.alphabet import build_alphabet
@@ -269,7 +268,13 @@ class FixedCoreSpace:
         self.rejected_fragments = tuple(rejected_fragments)
         #: seeds dropped because the molecule contains more than one core
         self.rejected_seeds = tuple(rejected_seeds)
-        self.mutable_alphabet = self._mutable_alphabet()
+        self._mutable_alphabet_cache: Optional[Tuple[str, ...]] = None
+
+    @property
+    def mutable_alphabet(self) -> Tuple[str, ...]:
+        if self._mutable_alphabet_cache is None:
+            self._mutable_alphabet_cache = self._mutable_alphabet()
+        return self._mutable_alphabet_cache
 
     @staticmethod
     def _mutable_alphabet() -> Tuple[str, ...]:
@@ -420,6 +425,8 @@ class FixedCoreSpace:
     # -------------------------------------------------------------- mutate
     def mutate_fragment(self, fragment: str, rng: random.Random) -> str:
         """One-token SELFIES edit of an acyclic substituent, ring-free."""
+        import selfies as sf
+
         encoded = sf.encoder(fragment)
         if not encoded:
             return fragment

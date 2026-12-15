@@ -1,7 +1,7 @@
 """pyscf_dft — 纯本地快速真 DFT 单点计算 Skill（RI-B3LYP/def2-SVP @ GFN2-xTB）。
 
 设计目标：
-  - 零设备绑定、跨平台（Linux / macOS / Windows 只要安装 `pyscf` 即可直接跑）；
+  - 零设备绑定、跨平台（Linux / macOS / WSL2 直接 `pip install pyscf`；Windows 推荐通过 WSL2/Linux 或兼容 wheel 运行）；
   - 与本平台 Gaussian 16 `B3LYP/def2-SVP` 口径对齐（采用 `xc="b3lypg"` 即 Gaussian 版 B3LYP-VWN3，
     实测 carbazole 同几何对照误差仅 0.0003 eV / 0.001 D）；
   - 默认 `fast` 档启用 RI-JK 密度拟合（`density_fit(auxbasis="def2-universal-jkfit")`）与 `grids.level=2`，
@@ -131,9 +131,16 @@ def single_point(
     try:
         pyscf.lib.num_threads(n_threads)
         # First probe electron count if spin not specified
+        heavy_ecp = {
+            ln.split()[0]: cfg["basis"]
+            for ln in atom_spec.splitlines()
+            if ln.strip() and ln.split()[0] in ("I", "Te", "Sn", "Sb", "Xe", "Rb", "Sr", "Y", "Zr", "Nb", "Mo", "Ru", "Rh", "Pd", "Ag", "Cd", "In", "Cs", "Ba", "Pt", "Au", "Hg", "Pb", "Bi")
+        }
         mol = gto.Mole()
         mol.atom = atom_spec
         mol.basis = cfg["basis"]
+        if heavy_ecp:
+            mol.ecp = heavy_ecp
         mol.charge = int(charge)
         mol.spin = 0
         mol.symmetry = False

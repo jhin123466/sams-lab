@@ -17,9 +17,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 LEDGER = HERE / "data" / "dft_ledger.csv"
+DFT_821_CSV = HERE / "data" / "tm_pass_821.csv"
 CAL_PATH = HERE / "data" / "homo_family_cal.json"
 
-KNOWN_OOD_FAMILIES = {"SO2Me"}
+KNOWN_OOD_FAMILIES = {"SO2Me", "CF3", "CN", "N"}
 
 
 def family_of(subs: str | list | None) -> str:
@@ -31,26 +32,57 @@ def family_of(subs: str | list | None) -> str:
     return first.split("(")[0].strip() or "?"
 
 
+def _rows_from_sources(ledger_path: Path, csv_821: Path = DFT_821_CSV) -> list[tuple[str, str, float]]:
+    """收集 (site, fam, delta_eV = dft - pred)；优先用 dft_ledger，缺台账时无缝从 tm_pass_821.csv 构建。"""
+    out: list[tuple[str, str, float]] = []
+    seen_smis: set[str] = set()
+    if ledger_path.is_file():
+        for r in csv.DictReader(ledger_path.open(newline="", encoding="utf-8-sig")):
+            try:
+                d = float(r.get("delta_eV", ""))
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(d):
+                continue
+            smi = (r.get("smiles") or "").strip()
+            if smi:
+                seen_smis.add(smi)
+            site = (r.get("site") or "?").strip() or "?"
+            fam = family_of(r.get("subs"))
+            out.append((site, fam, d))
+
+    if csv_821.is_file() and len(out) < 50:
+        for r in csv.DictReader(csv_821.open(newline="", encoding="utf-8-sig")):
+            smi = (r.get("smiles") or "").strip()
+            if smi and smi in seen_smis:
+                continue
+            try:
+                tm_v = float(r.get("tm_homo_eV", ""))
+                dft_v = float(r.get("dft_homo_eV", ""))
+            except (TypeError, ValueError):
+                continue
+            if not (math.isfinite(tm_v) and math.isfinite(dft_v)):
+                continue
+            site = (r.get("site") or "").strip()
+            subs = (r.get("subs") or "").strip()
+            if not site and not subs:
+                continue
+            out.append((site or "?", family_of(subs), dft_v - tm_v))
+    return out
+
+
 def build_table(ledger_path: Path = LEDGER, min_n: int = 3,
                 ood_abs_thresh: float = 0.40) -> dict:
-    """从 DFT 台账构建 (site/family) 校准偏移表与 OOD 列表。"""
-    if not ledger_path.is_file():
+    """从 DFT 台账（或内置 821 基准库）构建 (site/family) 校准偏移表与 OOD 列表。"""
+    triples = _rows_from_sources(ledger_path)
+    if not triples:
         return {"n": 0, "global_offset": 0.0, "cells": {},
                 "ood_families": sorted(KNOWN_OOD_FAMILIES), "ood_cells": []}
 
-    rows = list(csv.DictReader(ledger_path.open(newline="", encoding="utf-8-sig")))
     fam_deltas: dict[str, list[float]] = defaultdict(list)
     all_deltas: list[float] = []
 
-    for r in rows:
-        try:
-            d = float(r.get("delta_eV", ""))
-        except (TypeError, ValueError):
-            continue
-        if not math.isfinite(d):
-            continue
-        site = (r.get("site") or "?").strip() or "?"
-        fam = family_of(r.get("subs"))
+    for site, fam, d in triples:
         key = f"{site}/{fam}"
         fam_deltas[key].append(d)
         all_deltas.append(d)
@@ -89,19 +121,25 @@ def build_table(ledger_path: Path = LEDGER, min_n: int = 3,
 
 
 def save_table(out_path: Path = CAL_PATH, ledger_path: Path = LEDGER) -> dict:
+    import os
+    import uuid
     tab = build_table(ledger_path=ledger_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(tab, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp = out_path.with_suffix(f".{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
+    tmp.write_text(json.dumps(tab, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, out_path)
     return tab
 
 
 def load_table(path: Path = CAL_PATH) -> dict:
     if path.is_file():
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("n", 0) > 0:
+                return data
         except json.JSONDecodeError:
             pass
-    if LEDGER.is_file():
+    if LEDGER.is_file() or DFT_821_CSV.is_file():
         return save_table(out_path=path, ledger_path=LEDGER)
     return {"n": 0, "global_offset": 0.0, "cells": {},
             "ood_families": sorted(KNOWN_OOD_FAMILIES), "ood_cells": []}

@@ -14,6 +14,9 @@ from __future__ import annotations
 import csv
 import json
 import math
+import os
+import threading
+import uuid
 from pathlib import Path
 from typing import Optional
 
@@ -24,6 +27,7 @@ DFT_821_CSV = HERE / "data" / "tm_pass_821.csv"
 CORE_DFT_JSON = HERE / "data" / "core_dft_benchmarks.json"
 REF_269_DFT_JSON = HERE / "data" / "ref_kb_dft_269.json"
 LOCAL_PYSCF_DFT_JSON = HERE / "data" / "pyscf_local_dft.json"
+_WRITE_LOCK = threading.Lock()
 
 _CACHE_KEY: tuple[float, float, float, float] | None = None
 _EXACT_MAP: dict[str, dict] = {}
@@ -172,33 +176,36 @@ def record_local_dft(
     can = _canon(smiles, isomeric=True)
     if not can:
         return
-    entries: dict = {}
-    if LOCAL_PYSCF_DFT_JSON.is_file():
-        try:
-            old = json.loads(LOCAL_PYSCF_DFT_JSON.read_text(encoding="utf-8"))
-            if isinstance(old.get("entries"), dict):
-                entries.update(old["entries"])
-        except Exception:                             # noqa: BLE001
-            pass
-    entries[can] = {
-        "smiles": smiles.strip(),
-        "method": method,
-        "dft_homo_eV": round(float(homo_eV), 4),
-        "dft_lumo_eV": round(float(lumo_eV), 4) if lumo_eV is not None else None,
-        "dft_gap_eV": round(float(gap_eV), 4) if gap_eV is not None else None,
-        "dft_dipole_D": round(float(dipole_D), 3) if dipole_D is not None else None,
-        "updated": time.strftime("%Y-%m-%d %H:%M:%S"),
-    }
-    payload = {
-        "basis": "B3LYP/def2-SVP",
-        "updated": time.strftime("%Y-%m-%d %H:%M:%S"),
-        "count": len(entries),
-        "entries": entries,
-    }
-    LOCAL_PYSCF_DFT_JSON.parent.mkdir(parents=True, exist_ok=True)
-    LOCAL_PYSCF_DFT_JSON.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    _CACHE_KEY = None
-    _ensure_loaded()
+    with _WRITE_LOCK:
+        entries: dict = {}
+        if LOCAL_PYSCF_DFT_JSON.is_file():
+            try:
+                old = json.loads(LOCAL_PYSCF_DFT_JSON.read_text(encoding="utf-8"))
+                if isinstance(old.get("entries"), dict):
+                    entries.update(old["entries"])
+            except Exception:                             # noqa: BLE001
+                pass
+        entries[can] = {
+            "smiles": smiles.strip(),
+            "method": method,
+            "dft_homo_eV": round(float(homo_eV), 4),
+            "dft_lumo_eV": round(float(lumo_eV), 4) if lumo_eV is not None else None,
+            "dft_gap_eV": round(float(gap_eV), 4) if gap_eV is not None else None,
+            "dft_dipole_D": round(float(dipole_D), 3) if dipole_D is not None else None,
+            "updated": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        payload = {
+            "basis": "B3LYP/def2-SVP",
+            "updated": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "count": len(entries),
+            "entries": entries,
+        }
+        LOCAL_PYSCF_DFT_JSON.parent.mkdir(parents=True, exist_ok=True)
+        tmp = LOCAL_PYSCF_DFT_JSON.with_suffix(f".{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, LOCAL_PYSCF_DFT_JSON)
+        _CACHE_KEY = None
+        _ensure_loaded()
 
 
 def lookup(smiles: str) -> Optional[dict]:

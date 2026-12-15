@@ -137,15 +137,35 @@ def _build_model():
     missing, unexpected = model.load_state_dict(sd, strict=False)
     if missing or unexpected:
         raise RuntimeError(f"权重结构不匹配: missing={list(missing)[:3]} unexpected={list(unexpected)[:3]}")
-    _MODEL = model.eval()
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model = model.eval().to(device)
+    model._sams_device = device
+    _MODEL = model
     return _MODEL
+
+
+def _ensure_conformer_path() -> None:
+    p = str(_HERE.parents[1] / "conformer3d")
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+
+def _to_device(obj, device):
+    import torch
+    if torch.is_tensor(obj):
+        return obj.to(device)
+    if isinstance(obj, dict):
+        return {k: _to_device(v, device) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return type(obj)(_to_device(v, device) for v in obj)
+    return obj
 
 
 def _forward(smi: str, seed: int) -> Optional[float]:
     import torch
     from collator import collator_3d
 
-    sys.path.insert(0, str(_HERE.parents[1] / "conformer3d"))
+    _ensure_conformer_path()
     from conformer3d import conformer
 
     mol, _why = conformer(smi, seed=seed, max_atoms=MAX_NODE)
@@ -160,10 +180,12 @@ def _forward(smi: str, seed: int) -> Optional[float]:
         spatial_pos=torch.zeros(n, n, dtype=torch.long),
         in_degree=torch.zeros(n, dtype=torch.long), out_degree=torch.zeros(n, dtype=torch.long),
         edge_input=torch.zeros(n, n, 1, 3, dtype=torch.long), y=torch.tensor([1.0]))
-    batch = collator_3d([item], max_node=MAX_NODE, multi_hop_max_dist=1)
+    model = _build_model()
+    device = getattr(model, "_sams_device", torch.device("cpu"))
+    batch = _to_device(collator_3d([item], max_node=MAX_NODE, multi_hop_max_dist=1), device)
     with torch.no_grad():
-        out = _build_model()(batch)
-    return float(out[0][:, 0, :].reshape(-1)[0].numpy()) * TRAIN_STD + TRAIN_MEAN
+        out = model(batch)
+    return float(out[0][:, 0, :].reshape(-1)[0].detach().cpu().item()) * TRAIN_STD + TRAIN_MEAN
 
 
 def samples(smiles: str, n_conformers: int = DEFAULT_CONFORMERS) -> List[float]:
@@ -187,7 +209,7 @@ def homo(smiles: str, n_conformers: int = DEFAULT_CONFORMERS) -> Tuple[Optional[
     except Exception as exc:                              # noqa: BLE001
         return None, f"INFERENCE_FAILED: {str(exc)[:160]}"
     if not vals:
-        sys.path.insert(0, str(_HERE.parents[1] / "conformer3d"))
+        _ensure_conformer_path()
         from conformer3d import conformer as _cf
         _mol, why = _cf(smiles, max_atoms=MAX_NODE)
         return None, "TOO_MANY_ATOMS" if why == "TOO_MANY_ATOMS" else (why or "NO_CONFORMER")

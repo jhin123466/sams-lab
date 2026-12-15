@@ -60,14 +60,20 @@ def load_db(csv_path: Path = REF_CSV) -> list[dict]:
             fp = _fp(smi) if smi else None
             if fp is None:
                 continue
+            pce_b = _float_or_none(r.get("pce_best"))
+            arch = (r.get("architecture") or "").strip() or (
+                "tandem_or_above_sq" if (pce_b is not None and pce_b > 33.7) else "single_junction"
+            )
             out.append({
                 "name": (r.get("name") or "").strip() or r.get("mol_id", ""),
                 "smiles": smi,
                 "backbone": (r.get("backbone") or "").strip().lower(),
                 "anchor": (r.get("anchor") or "").strip(),
                 "n_devices": int(float(r.get("n_devices") or 0)),
-                "pce_best": _float_or_none(r.get("pce_best")),
+                "pce_best": pce_b,
                 "pce_median": _float_or_none(r.get("pce_median")),
+                "architecture": arch,
+                "above_sq_limit": bool(pce_b is not None and pce_b > 33.7),
                 "fp": fp,
             })
     if csv_path == REF_CSV:

@@ -63,9 +63,40 @@ const TOOL_LABELS: Record<string, string> = {
   score_smiles: '计算指定 SMILES 物理指标',
   check_synthesizability: '显式图拓扑与合成可行性审查',
   search_ref_kb: '查询 269 只读文献库',
-  search_mechanism_kb: '检索 440 篇文献机理知识库',
+  search_mechanism_kb: '检索 439 篇文献机理知识库',
   run_fast_dft: '运行本机 PySCF 快速真 DFT 单点',
 }
+
+const TOOL_ROLES: Record<string, { label: string; cls: string }> = {
+  list_core_benchmarks: { label: '真 DFT 基准', cls: 'bg-[#E6F7F5] text-[#0F766E] border-[#99F6E4]' },
+  quick_design: { label: '真 DFT 优先库', cls: 'bg-[#E6F7F5] text-[#0F766E] border-[#99F6E4]' },
+  explore_sams: { label: '专用图模型 · TM+MACE', cls: 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]' },
+  stepwise_design: { label: '专用图模型 · TM+MACE', cls: 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]' },
+  score_smiles: { label: '专用图模型 · TM+MACE', cls: 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]' },
+  check_synthesizability: { label: '物理约束 + 逆合成', cls: 'bg-[#FEF3C7] text-[#B45309] border-[#FDE68A]' },
+  search_ref_kb: { label: '只读文献参考', cls: 'bg-slate-100 text-slate-600 border-slate-200' },
+  search_mechanism_kb: { label: '文献机理库 · 439篇', cls: 'bg-[#F5F3FF] text-[#6D28D9] border-[#DDD6FE]' },
+  run_fast_dft: { label: '第一性原理 · PySCF', cls: 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]' },
+}
+
+const stripBulkyTools = (msgs: ChatMessage[]): ChatMessage[] =>
+  msgs.slice(-40).map((m) =>
+    m.tools
+      ? {
+          ...m,
+          tools: m.tools.map((t) => {
+            if (!t.data || !Array.isArray((t.data as { items?: unknown[] }).items)) return t
+            const d = { ...t.data }
+            d.items = (t.data.items as Record<string, unknown>[]).map((it) => {
+              if (!it || typeof it !== 'object' || !('topology_graph' in it)) return it
+              const { topology_graph: _drop, ...rest } = it
+              return rest
+            })
+            return { ...t, data: d }
+          }),
+        }
+      : m,
+  )
 
 const ReasoningBlock: React.FC<{ text: string; streaming: boolean }> = ({ text, streaming }) => {
   const [open, setOpen] = useState(streaming)
@@ -104,12 +135,22 @@ export default function App() {
       return DEFAULT_BRIEF
     }
   })
+  const [sessionOnlyKeys, setSessionOnlyKeys] = useState<boolean>(
+    () => localStorage.getItem('sams_session_only_keys_v1') === '1',
+  )
   const [profiles, setProfiles] = useState<ModelProfile[]>(() => {
     try {
       const saved = localStorage.getItem('sams_model_profiles_v1')
+      const sessKeysRaw = sessionStorage.getItem('sams_session_keys_v1')
+      const sessKeys: Record<string, string> = sessKeysRaw ? JSON.parse(sessKeysRaw) : {}
       if (saved) {
         const parsed = JSON.parse(saved)
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.map((p: ModelProfile) => ({
+            ...p,
+            api_key: p.api_key || sessKeys[p.id] || '',
+          }))
+        }
       }
     } catch {
       // ignore
@@ -211,8 +252,22 @@ export default function App() {
   }, [brief])
 
   useEffect(() => {
-    localStorage.setItem('sams_model_profiles_v1', JSON.stringify(profiles))
-  }, [profiles])
+    localStorage.setItem('sams_session_only_keys_v1', sessionOnlyKeys ? '1' : '0')
+    const keyMap: Record<string, string> = {}
+    for (const p of profiles) {
+      if (p.api_key) keyMap[p.id] = p.api_key
+    }
+    if (sessionOnlyKeys) {
+      sessionStorage.setItem('sams_session_keys_v1', JSON.stringify(keyMap))
+      localStorage.setItem(
+        'sams_model_profiles_v1',
+        JSON.stringify(profiles.map((p) => ({ ...p, api_key: '' }))),
+      )
+    } else {
+      sessionStorage.removeItem('sams_session_keys_v1')
+      localStorage.setItem('sams_model_profiles_v1', JSON.stringify(profiles))
+    }
+  }, [profiles, sessionOnlyKeys])
 
   useEffect(() => {
     localStorage.setItem('sams_active_profile_v1', activeProfileId)
@@ -228,35 +283,41 @@ export default function App() {
   }, [sessionId])
 
   useEffect(() => {
-    try {
-      localStorage.setItem('sams_messages_v1', JSON.stringify(messages.slice(-40)))
-      localStorage.setItem('sams_active_thread_v1', activeThreadId)
-      if (messages.length > 0) {
-        const firstUser = messages.find((m) => m.role === 'user')?.content || '新设计对话'
-        const title = firstUser.replace(/[`#*_]/g, '').trim().slice(0, 34)
-        setThreads((prev) => {
-          const rest = prev.filter((t) => t.id !== activeThreadId)
-          const cur: ConversationThread = {
-            id: activeThreadId,
-            title,
-            updatedAt: Date.now(),
-            messages: messages.slice(-40),
-            sessionId,
-            shortlist,
-          }
-          const next = [cur, ...rest].slice(0, 20)
-          try {
-            localStorage.setItem('sams_threads_v1', JSON.stringify(next))
-          } catch {
-            // ignore quota
-          }
-          return next
-        })
+    // 流式输出过程中跳过同步序列化，结束后防抖落盘以消除卡顿与配额抖动
+    if (isStreaming) return
+    const timer = window.setTimeout(() => {
+      try {
+        const slim = stripBulkyTools(messages)
+        localStorage.setItem('sams_messages_v1', JSON.stringify(slim))
+        localStorage.setItem('sams_active_thread_v1', activeThreadId)
+        if (slim.length > 0) {
+          const firstUser = slim.find((m) => m.role === 'user')?.content || '新设计对话'
+          const title = firstUser.replace(/[`#*_]/g, '').trim().slice(0, 34)
+          setThreads((prev) => {
+            const rest = prev.filter((t) => t.id !== activeThreadId)
+            const cur: ConversationThread = {
+              id: activeThreadId,
+              title,
+              updatedAt: Date.now(),
+              messages: slim,
+              sessionId,
+              shortlist,
+            }
+            const next = [cur, ...rest].slice(0, 20)
+            try {
+              localStorage.setItem('sams_threads_v1', JSON.stringify(next))
+            } catch {
+              // ignore quota
+            }
+            return next
+          })
+        }
+      } catch {
+        // ignore quota
       }
-    } catch {
-      // ignore quota
-    }
-  }, [messages, shortlist, sessionId, activeThreadId])
+    }, 500)
+    return () => window.clearTimeout(timer)
+  }, [messages, shortlist, sessionId, activeThreadId, isStreaming])
 
   const activeProfile = profiles.find((p) => p.id === activeProfileId) || profiles[0]
 
@@ -289,7 +350,7 @@ export default function App() {
       try {
         await updateSessionShortlist(
           sessionId,
-          exists ? { reject_smiles: [item.smiles] } : { pin_smiles: [item.smiles] },
+          exists ? { unpin_smiles: [item.smiles] } : { pin_smiles: [item.smiles] },
         )
       } catch {
         // local shortlist still preserved
@@ -301,7 +362,7 @@ export default function App() {
     setShortlist((prev) => prev.filter((x) => x.smiles !== smiles))
     if (sessionId) {
       try {
-        await updateSessionShortlist(sessionId, { reject_smiles: [smiles] })
+        await updateSessionShortlist(sessionId, { unpin_smiles: [smiles] })
       } catch {
         // ignore
       }
@@ -385,7 +446,14 @@ export default function App() {
               setSessionId(data.session_id)
             }
             if (Array.isArray(data.shortlist) && data.shortlist.length > 0) {
-              setShortlist(data.shortlist as MoleculeItem[])
+              const incoming = data.shortlist as MoleculeItem[]
+              setShortlist((prev) => {
+                const bySmi = new Map(prev.map((x) => [x.smiles, x]))
+                for (const it of incoming) {
+                  if (it?.smiles) bySmi.set(it.smiles, { ...(bySmi.get(it.smiles) || {}), ...it })
+                }
+                return Array.from(bySmi.values())
+              })
             }
             if (name === 'list_core_benchmarks' && Array.isArray(data.cores)) {
               setCores(data.cores as CoreBenchmark[])
@@ -436,7 +504,8 @@ export default function App() {
   const handleLaunchCore = (core: string, chainCarbons: number, mode: SubstitutionMode) => {
     setDrawerOpen(false)
     const modeCn = mode === 'symmetric' ? '对称双取代' : mode === 'mono' ? '单取代' : '非对称双取代'
-    const anchorCn = brief.anchor === 'carboxylic' ? '羧酸' : '膦酸'
+    const anchorCn =
+      brief.anchor === 'carboxylic' ? '羧酸' : brief.anchor === 'any' ? '膦酸或羧酸' : '膦酸'
     sendMessage(
       `步进协同设计：选定母核 \`${core}\`，烷基链长 ${chainCarbons}C，${anchorCn}锚定，取代模式 ${mode}（${modeCn}），请基于当前 DesignBrief（VBM ${brief.perovskite_vbm} eV）生成 10 个候选并展示最优 4 个。`,
     )
@@ -626,48 +695,78 @@ export default function App() {
     }
 
     if (t.name === 'score_smiles' && Array.isArray(d.scored)) {
-      const mols = (d.scored as MoleculeItem[]).filter((x) => !(x as unknown as { error?: string }).error)
+      const raw = d.scored as (MoleculeItem & { error?: string })[]
+      const mols = raw.filter((x) => !x.error)
+      const errs = raw.filter((x) => x.error)
       return (
-        <div className="my-2.5 grid grid-cols-1 md:grid-cols-2 gap-3">
-          {mols.map((item, idx) => (
-            <MoleculeCard
-              key={item.smiles}
-              item={{ ...item, rank: idx + 1 }}
-              vbm={brief.perovskite_vbm}
-              isPinned={pinnedSet.has(item.smiles)}
-              onTogglePin={handleTogglePin}
-              onCheckRetro={(s) => handleCheckRetroDirect([s])}
-              onRefine={handleRefineMolecule}
-              onRunFastDft={handleRunFastDft}
-              onView3D={setMol3dTarget}
-            />
-          ))}
+        <div className="my-2.5 space-y-2">
+          {errs.length > 0 && (
+            <div className="rounded-xl bg-[#FFE4E6]/70 border border-[#FECDD3] px-3 py-2 text-xs text-[#BE123C] space-y-0.5">
+              {errs.map((e, i) => (
+                <div key={i} className="font-mono">
+                  计算失败（{e.smiles?.slice(0, 32) || `#${i + 1}`}）：{e.error}
+                </div>
+              ))}
+            </div>
+          )}
+          {mols.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {mols.map((item, idx) => (
+                <MoleculeCard
+                  key={item.smiles}
+                  item={{ ...item, rank: idx + 1 }}
+                  vbm={brief.perovskite_vbm}
+                  isPinned={pinnedSet.has(item.smiles)}
+                  onTogglePin={handleTogglePin}
+                  onCheckRetro={(s) => handleCheckRetroDirect([s])}
+                  onRefine={handleRefineMolecule}
+                  onRunFastDft={handleRunFastDft}
+                  onView3D={setMol3dTarget}
+                />
+              ))}
+            </div>
+          )}
         </div>
       )
     }
 
     if (t.name === 'run_fast_dft' && Array.isArray(d.items)) {
-      const mols = (d.items as MoleculeItem[]).filter((x) => !(x as unknown as { error?: string }).error)
+      const raw = d.items as (MoleculeItem & { error?: string })[]
+      const mols = raw.filter((x) => !x.error)
+      const errs = raw.filter((x) => x.error)
       return (
         <div className="my-2.5 space-y-2">
-          <div className="text-[11px] font-mono text-[#0F766E]">
-            本机 PySCF 快速真 DFT 验真完成（已写入真值库 · 模式 {String(d.mode || 'fast')}）
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {mols.map((item, idx) => (
-              <MoleculeCard
-                key={item.smiles}
-                item={{ ...item, rank: idx + 1 }}
-                vbm={brief.perovskite_vbm}
-                isPinned={pinnedSet.has(item.smiles)}
-                onTogglePin={handleTogglePin}
-                onCheckRetro={(s) => handleCheckRetroDirect([s])}
-                onRefine={handleRefineMolecule}
-                onRunFastDft={handleRunFastDft}
-                onView3D={setMol3dTarget}
-              />
-            ))}
-          </div>
+          {errs.length > 0 && (
+            <div className="rounded-xl bg-[#FFE4E6]/70 border border-[#FECDD3] px-3 py-2 text-xs text-[#BE123C] space-y-0.5">
+              {errs.map((e, i) => (
+                <div key={i} className="font-mono">
+                  PySCF 验真异常（{e.core || e.smiles?.slice(0, 28) || `#${i + 1}`}）：{e.error}
+                </div>
+              ))}
+            </div>
+          )}
+          {mols.length > 0 && (
+            <>
+              <div className="text-[11px] font-mono text-[#0F766E]">
+                本机 PySCF 快速真 DFT 验真完成（已写入真值库 · 模式 {String(d.mode || 'fast')}）
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {mols.map((item, idx) => (
+                  <MoleculeCard
+                    key={item.smiles}
+                    item={{ ...item, rank: idx + 1 }}
+                    vbm={brief.perovskite_vbm}
+                    isPinned={pinnedSet.has(item.smiles)}
+                    onTogglePin={handleTogglePin}
+                    onCheckRetro={(s) => handleCheckRetroDirect([s])}
+                    onRefine={handleRefineMolecule}
+                    onRunFastDft={handleRunFastDft}
+                    onView3D={setMol3dTarget}
+                  />
+                ))}
+              </div>
+            </>
+          )}
         </div>
       )
     }
@@ -947,26 +1046,47 @@ export default function App() {
                       {/* Tool execution pills + rich inline artifacts */}
                       {m.tools && m.tools.length > 0 && (
                         <div className="space-y-2">
-                          {m.tools.map((t) => (
-                            <div key={t.id}>
-                              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white border border-[#E4E9F0] text-[11px] text-slate-600 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-                                {t.status === 'running' ? (
-                                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#0B57D0]" />
-                                ) : (
-                                  <FlaskConical className="w-3.5 h-3.5 text-[#0F766E]" />
+                          {m.tools.map((t) => {
+                            const roleBadge = TOOL_ROLES[t.name]
+                            const errMsg =
+                              t.status === 'error' && t.data && typeof t.data.error === 'string'
+                                ? t.data.error
+                                : null
+                            return (
+                              <div key={t.id}>
+                                <div className="inline-flex flex-wrap items-center gap-2 px-3 py-1 rounded-full bg-white border border-[#E4E9F0] text-[11px] text-slate-600 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                                  {t.status === 'running' ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#0B57D0]" />
+                                  ) : (
+                                    <FlaskConical
+                                      className={`w-3.5 h-3.5 ${t.status === 'error' ? 'text-rose-600' : 'text-[#0F766E]'}`}
+                                    />
+                                  )}
+                                  {roleBadge && (
+                                    <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded border ${roleBadge.cls}`}>
+                                      {roleBadge.label}
+                                    </span>
+                                  )}
+                                  <span>{TOOL_LABELS[t.name] || t.name}</span>
+                                  <span
+                                    className={`font-mono text-[10px] ${t.status === 'error' ? 'text-rose-600 font-semibold' : 'text-slate-500'}`}
+                                  >
+                                    {t.status === 'running'
+                                      ? t.progress || '运行中…'
+                                      : t.status === 'error'
+                                        ? '异常'
+                                        : '完成'}
+                                  </span>
+                                </div>
+                                {errMsg && (
+                                  <div className="mt-1.5 rounded-xl bg-[#FFE4E6]/75 border border-[#FECDD3] px-3 py-2 text-xs text-[#BE123C]">
+                                    工具执行异常：{errMsg}
+                                  </div>
                                 )}
-                                <span>{TOOL_LABELS[t.name] || t.name}</span>
-                                <span className="font-mono text-[10px] text-slate-500">
-                                  {t.status === 'running'
-                                    ? t.progress || '运行中…'
-                                    : t.status === 'error'
-                                      ? '异常'
-                                      : '完成'}
-                                </span>
+                                {t.status === 'done' && renderToolArtifact(t)}
                               </div>
-                              {t.status === 'done' && renderToolArtifact(t)}
-                            </div>
-                          ))}
+                            )
+                          })}
                         </div>
                       )}
 
@@ -1055,6 +1175,8 @@ export default function App() {
         onUpdateProfile={handleUpdateProfile}
         onAddProfile={handleAddProfile}
         onDeleteProfile={handleDeleteProfile}
+        sessionOnlyKeys={sessionOnlyKeys}
+        onToggleSessionOnlyKeys={setSessionOnlyKeys}
         onLaunchCore={handleLaunchCore}
         onRemoveShortlist={handleRemoveShortlist}
         onBatchRetro={handleCheckRetroDirect}

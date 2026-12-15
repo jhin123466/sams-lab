@@ -7,7 +7,7 @@ interface Props {
 
 /**
  * Signature visual element: precision energy-level alignment ruler
- * showing Perovskite VBM, the [VBM+0.05, VBM+0.20] barrier-free window,
+ * showing Perovskite VBM, the [VBM+0.01, VBM+0.10] barrier-free window,
  * and the molecule's exact HOMO pin.
  */
 export const EnergyAlignmentBar: React.FC<Props> = ({ vbm, homo }) => {
@@ -55,12 +55,12 @@ export const EnergyAlignmentBar: React.FC<Props> = ({ vbm, homo }) => {
         </span>
       </div>
       <div className="relative h-2.5 w-full rounded-full bg-slate-100 overflow-visible border border-slate-200/80">
-        {/* Extraction barrier zone (< VBM + 0.05) */}
+        {/* Extraction barrier zone (< VBM + 0.01) */}
         <div
           className="absolute inset-y-0 left-0 rounded-l-full bg-[#FFE4E6]/85"
           style={{ width: `${idealStart}%` }}
         />
-        {/* Ideal alignment plateau [VBM+0.05, VBM+0.20] */}
+        {/* Ideal alignment plateau [VBM+0.01, VBM+0.10] */}
         <div
           className="absolute inset-y-0 bg-[#CCFBF1]"
           style={{ left: `${idealStart}%`, width: `${Math.max(4, idealEnd - idealStart)}%` }}

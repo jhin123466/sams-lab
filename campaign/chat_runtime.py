@@ -3,7 +3,7 @@
 特性：
   - 支持任意 OpenAI 兼容接口（DeepSeek / OpenRouter 等）与 Ollama Cloud（/api/chat）；
   - 原生透传思考过程（reasoning_content / thinking / <think> 标签），以 SSE 事件流实时送达前端；
-  - 自动执行最多 4 轮工具调用循环，并把结构化工具结果（分子物理指标卡片、13 核基准表、逆合成审查结果）
+  - 自动执行最多 4 轮工具调用循环，并把结构化工具结果（分子物理指标卡片、19 核基准表、逆合成审查结果）
     直接作为 `tool_result` 事件推送给前端内联渲染；
   - 严格遵守物理指标视图（ADR-0008）与标量 MACE xTB 偶极口径（ADR-0009）；
   - 凭据仅在内存中解析（请求头/环境变量/本机既有配置回退），绝不写入源码或日志。
@@ -25,6 +25,13 @@ if str(HERE) not in sys.path:
 import ref_kb  # noqa: E402
 
 DEFAULT_MODELS = [
+    {
+        "id": "intern-s1",
+        "label": "Intern-S1（书生科学大模型 · 通专协同）",
+        "provider": "openai",
+        "base_url": "https://chat.intern-ai.org.cn/api/v1",
+        "tag": "科学基座 · OpenAI 兼容",
+    },
     {
         "id": "deepseek-chat",
         "label": "DeepSeek Chat（官方 OpenAI 兼容）",
@@ -54,6 +61,36 @@ DEFAULT_MODELS = [
         "tag": "OpenAI 兼容",
     },
 ]
+
+
+def _validate_outbound_url(url: str) -> Optional[str]:
+    """基础 SSRF 防护：仅允许 http/https，恒拦云元数据地址，支持可选域名白名单与私网屏蔽开关。"""
+    import ipaddress
+    from urllib.parse import urlparse
+
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return "仅允许合法的 http/https 模型服务地址"
+    host = parsed.hostname.lower()
+    if host in ("169.254.169.254", "169.254.170.2", "metadata.google.internal", "metadata"):
+        return f"禁止访问元数据地址: {host}"
+
+    allow_env = os.environ.get("SAMS_ALLOWED_LLM_HOSTS", "").strip()
+    if allow_env:
+        allowed = {h.strip().lower() for h in allow_env.split(",") if h.strip()}
+        if host not in allowed:
+            return f"目标域名 {host} 不在 SAMS_ALLOWED_LLM_HOSTS 白名单内"
+
+    if os.environ.get("SAMS_BLOCK_PRIVATE_NET", "").strip().lower() in ("1", "true", "yes"):
+        if host in ("localhost", "::1"):
+            return f"当前部署禁止访问本机回环地址: {host}"
+        try:
+            ip = ipaddress.ip_address(host)
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+                return f"当前部署禁止访问内网地址: {host}"
+        except ValueError:
+            pass
+    return None
 
 
 def _url_host(url: str) -> str:
@@ -122,7 +159,9 @@ def resolve_connection(model: str, provider: str = "", base_url: str = "", api_k
         if prov == "ollama":
             key = os.environ.get("OLLAMA_API_KEY", "").strip()
         else:
-            if "deepseek" in host or model.lower().startswith("deepseek"):
+            if "intern-ai" in host or model.lower().startswith("intern"):
+                key = os.environ.get("INTERN_API_KEY", "").strip()
+            elif "deepseek" in host or model.lower().startswith("deepseek"):
                 key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
             key = key or (os.environ.get("SAMS_API_KEY") or os.environ.get("OPENAI_API_KEY") or "").strip()
     if not key or not url:
@@ -381,12 +420,12 @@ def _execute_local_tool(name: str, args: dict, brief: dict, session_id: Optional
         return srv.quick_design(req)
     if name == "explore_sams":
         req = srv.ExploreReq(**{**merged_brief, **a})
-        return srv.explore_sams(req, on_progress=on_progress)
+        return srv._explore_sams_impl(req, on_progress=on_progress)
     if name == "stepwise_design":
         if session_id and not a.get("session_id"):
             a["session_id"] = session_id
         req = srv.StepwiseReq(**{**merged_brief, **a})
-        return srv.stepwise_design(req, on_progress=on_progress)
+        return srv._stepwise_design_impl(req, on_progress=on_progress)
     if name == "score_smiles":
         req = srv.ScoreReq(**{**merged_brief, **a})
         return srv.score_smiles(req)
@@ -401,7 +440,7 @@ def _execute_local_tool(name: str, args: dict, brief: dict, session_id: Optional
         return srv.search_mechanism_kb(req)
     if name == "run_fast_dft":
         req = srv.FastDFTReq(**{**merged_brief, **a})
-        return srv.run_fast_dft(req, on_progress=on_progress)
+        return srv._run_fast_dft_impl(req, on_progress=on_progress)
     return {"error": f"未知工具: {name}"}
 
 
@@ -469,7 +508,7 @@ def _compact_for_llm(name: str, data: dict) -> str:
                 "SA": it.get("SA"),
                 "risk_flags": it.get("risk_flags"),
                 "hints": it.get("retrosynthesis_hints"),
-                "topology": (it.get("topology_graph") or "")[:550],
+                "disconnection_summary": it.get("disconnection_summary") or {},
                 "smiles": it.get("smiles"),
             }
             for it in (d.get("items") or [])[:4]
@@ -489,7 +528,83 @@ def _compact_for_llm(name: str, data: dict) -> str:
             }
             for m in (d.get("matches") or [])[:6]
         ]
-    return json.dumps(d, ensure_ascii=False)[:3200]
+
+    # 结构化预算瘦身：绝不对 JSON 字符串做字符硬切片，保证永远返回 100% 合法 JSON
+    budget = 3200
+    s = json.dumps(d, ensure_ascii=False, separators=(",", ":"))
+    if len(s) <= budget:
+        return s
+
+    for drop_k in ("instruction", "next_hint", "display_hint", "note", "brief", "base_spec"):
+        d.pop(drop_k, None)
+        s = json.dumps(d, ensure_ascii=False, separators=(",", ":"))
+        if len(s) <= budget:
+            return s
+
+    # 逐步收敛长列表与长文本字段
+    for list_k in ("top_molecules", "items", "matches", "cores", "scored", "literature_matches", "dft_library_matches"):
+        if isinstance(d.get(list_k), list):
+            for el in d[list_k]:
+                if isinstance(el, dict):
+                    for tk in ("quote", "claim", "topology", "smiles"):
+                        if isinstance(el.get(tk), str) and len(el[tk]) > 120:
+                            el[tk] = el[tk][:117] + "..."
+                    if isinstance(el.get("hints"), list) and len(el["hints"]) > 2:
+                        el["hints"] = el["hints"][:2]
+            while len(d[list_k]) > 1 and len(json.dumps(d, ensure_ascii=False, separators=(",", ":"))) > budget:
+                d[list_k].pop()
+                d["truncated"] = True
+            s = json.dumps(d, ensure_ascii=False, separators=(",", ":"))
+            if len(s) <= budget:
+                return s
+
+    return json.dumps({"summary_truncated": True, "tool": name, "keys": list(d.keys())[:12]}, ensure_ascii=False)
+
+
+class _ThinkTagSplitter:
+    """跨 SSE 分片安全解析 `<think>...</think>`，杜绝标签被劈成两片时漏进正文。"""
+
+    OPEN_TAG = "<think>"
+    CLOSE_TAG = "</think>"
+
+    def __init__(self) -> None:
+        self.in_think = False
+        self._buf = ""
+
+    def _safe_prefix_len(self, text: str, tag: str) -> int:
+        max_k = min(len(text), len(tag) - 1)
+        for k in range(max_k, 0, -1):
+            if text.endswith(tag[:k]):
+                return len(text) - k
+        return len(text)
+
+    def feed(self, chunk: str) -> list[tuple[str, str]]:
+        if not chunk:
+            return []
+        self._buf += chunk
+        out: list[tuple[str, str]] = []
+        while self._buf:
+            tag = self.CLOSE_TAG if self.in_think else self.OPEN_TAG
+            idx = self._buf.find(tag)
+            if idx >= 0:
+                if idx > 0:
+                    out.append(("reasoning" if self.in_think else "content", self._buf[:idx]))
+                self._buf = self._buf[idx + len(tag):]
+                self.in_think = not self.in_think
+                continue
+            cut = self._safe_prefix_len(self._buf, tag)
+            if cut > 0:
+                out.append(("reasoning" if self.in_think else "content", self._buf[:cut]))
+                self._buf = self._buf[cut:]
+            break
+        return out
+
+    def flush(self) -> list[tuple[str, str]]:
+        if not self._buf:
+            return []
+        rest = self._buf
+        self._buf = ""
+        return [("reasoning" if self.in_think else "content", rest)]
 
 
 def discover_models(provider: str, base_url: str, api_key: str = "") -> dict:
@@ -501,6 +616,9 @@ def discover_models(provider: str, base_url: str, api_key: str = "") -> dict:
     key = (api_key or "").strip()
     if not url:
         return {"ok": False, "models": [], "error": "请先填写 Base URL"}
+    url_err = _validate_outbound_url(url)
+    if url_err:
+        return {"ok": False, "models": [], "error": url_err}
     host = _url_host(url)
     if not key:
         if prov == "ollama":
@@ -538,18 +656,22 @@ def discover_models(provider: str, base_url: str, api_key: str = "") -> dict:
 
 
 def _stream_openai_turn(base_url: str, api_key: str, model: str,
-                        messages: list[dict], temperature: float = 0.25) -> Generator[dict, None, dict]:
-    """执行单轮标准 OpenAI Chat Completions 流式调用（兼容 DeepSeek 官方 chat/reasoner、OpenAI、OpenRouter、Qwen、vLLM、Ollama /v1 等）。
+                        messages: list[dict], temperature: float = 0.25,
+                        enable_tools: bool = True) -> Generator[dict, None, dict]:
+    """执行单轮标准 OpenAI Chat Completions 流式调用（兼容 Intern-S1、DeepSeek 官方 chat/reasoner、OpenAI、OpenRouter、Qwen、vLLM、Ollama /v1 等）。
 
     关键兼容处理：
       - 自动规范化裸域名 Base URL 为 `<base>/v1/chat/completions`；
-      - 透传 `reasoning_content` / `reasoning` / `<think>` 思考流；
+      - 跨分片状态机安全解析 `reasoning_content` / `reasoning` / `<think>` 思考流；
       - 对多轮工具调用中的思考模型（如 DeepSeek 官方 `deepseek-reasoner`），严格将本轮 `reasoning_content`
         回填至 assistant 消息，避免第二轮工具回调触发 HTTP 400；
       - 对不接受自定义 temperature 的推理模型（`o1`/`o3`/`o4`/`deepseek-reasoner`）自动省略 temperature；
       - 兼容部分网关忽略 `stream=true` 直接返回整包 JSON 的响应。
     """
     norm_base = normalize_base_url("openai", base_url)
+    url_err = _validate_outbound_url(norm_base)
+    if url_err:
+        raise RuntimeError(url_err)
     endpoint = f"{norm_base}/chat/completions"
     headers = {"Content-Type": "application/json", "Accept": "text/event-stream, application/json"}
     if api_key:
@@ -558,10 +680,11 @@ def _stream_openai_turn(base_url: str, api_key: str, model: str,
     payload: dict[str, Any] = {
         "model": model,
         "messages": messages,
-        "tools": OPENAI_TOOLS,
-        "tool_choice": "auto",
         "stream": True,
     }
+    if enable_tools:
+        payload["tools"] = OPENAI_TOOLS
+        payload["tool_choice"] = "auto"
     m_low = (model or "").strip().lower()
     if not (m_low.startswith(("o1", "o3", "o4")) or "deepseek-reasoner" in m_low):
         payload["temperature"] = float(temperature)
@@ -569,33 +692,16 @@ def _stream_openai_turn(base_url: str, api_key: str, model: str,
     full_content: list[str] = []
     full_reason: list[str] = []
     tool_calls_map: dict[int, dict] = {}
-    in_think = False
+    splitter = _ThinkTagSplitter()
 
     def _emit_text(txt: str) -> Generator[dict, None, None]:
-        nonlocal in_think
-        if not txt:
-            return
-        if "<think>" in txt:
-            pre_t, rest_t = txt.split("<think>", 1)
-            if pre_t:
-                full_content.append(pre_t)
-                yield {"type": "content", "delta": pre_t}
-            in_think = True
-            txt = rest_t
-        if "</think>" in txt:
-            pre, post = txt.split("</think>", 1)
-            if pre:
-                full_reason.append(pre)
-                yield {"type": "reasoning", "delta": pre}
-            in_think = False
-            txt = post
-        if txt:
-            if in_think:
-                full_reason.append(txt)
-                yield {"type": "reasoning", "delta": txt}
+        for kind, seg in splitter.feed(txt):
+            if kind == "reasoning":
+                full_reason.append(seg)
+                yield {"type": "reasoning", "delta": seg}
             else:
-                full_content.append(txt)
-                yield {"type": "content", "delta": txt}
+                full_content.append(seg)
+                yield {"type": "content", "delta": seg}
 
     with httpx.Client(timeout=httpx.Timeout(180.0, connect=20.0), trust_env=not _is_local_url(norm_base)) as client:
         with client.stream("POST", endpoint, headers=headers, json=payload) as resp:
@@ -670,6 +776,14 @@ def _stream_openai_turn(base_url: str, api_key: str, model: str,
                         if fn.get("arguments"):
                             entry["function"]["arguments"] += fn["arguments"]
 
+    for kind, seg in splitter.flush():
+        if kind == "reasoning":
+            full_reason.append(seg)
+            yield {"type": "reasoning", "delta": seg}
+        else:
+            full_content.append(seg)
+            yield {"type": "content", "delta": seg}
+
     tcs = []
     for i in sorted(tool_calls_map):
         tc = tool_calls_map[i]
@@ -687,18 +801,24 @@ def _stream_openai_turn(base_url: str, api_key: str, model: str,
 
 
 def _stream_ollama_turn(base_url: str, api_key: str, model: str,
-                        messages: list[dict], temperature: float = 0.25) -> Generator[dict, None, dict]:
+                        messages: list[dict], temperature: float = 0.25,
+                        enable_tools: bool = True) -> Generator[dict, None, dict]:
     """执行单轮 Ollama /api/chat 原生流式调用（原生支持 thinking 与 tools）。"""
     norm_base = normalize_base_url("ollama", base_url)
+    url_err = _validate_outbound_url(norm_base)
+    if url_err:
+        raise RuntimeError(url_err)
     endpoint = f"{norm_base}/api/chat"
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
 
-    # 把 OpenAI 格式消息轻量适配为 Ollama 格式
+    # 把 OpenAI 格式消息轻量适配为 Ollama 格式（含 tool_name）
     ol_msgs = []
     for m in messages:
         om: dict[str, Any] = {"role": m["role"], "content": m.get("content") or ""}
+        if m["role"] == "tool" and m.get("name"):
+            om["tool_name"] = m["name"]
         if m.get("tool_calls"):
             ol_tcs = []
             for tc in m["tool_calls"]:
@@ -713,13 +833,14 @@ def _stream_ollama_turn(base_url: str, api_key: str, model: str,
             om["tool_calls"] = ol_tcs
         ol_msgs.append(om)
 
-    payload = {
+    payload: dict[str, Any] = {
         "model": model,
         "messages": ol_msgs,
-        "tools": OPENAI_TOOLS,
         "stream": True,
         "options": {"temperature": float(temperature)},
     }
+    if enable_tools:
+        payload["tools"] = OPENAI_TOOLS
     full_content = []
     tcs_out: list[dict] = []
 
@@ -780,6 +901,10 @@ def stream_agent_chat(
     if not url:
         yield _sse({"type": "error", "message": "未配置模型服务地址，请在右侧「任务书与模型设置」抽屉中填写 API Base URL 与 Key。"})
         return
+    url_err = _validate_outbound_url(url)
+    if url_err:
+        yield _sse({"type": "error", "message": url_err})
+        return
     if not key and not _is_local_url(url):
         yield _sse({"type": "error", "message": f"模型 `{model}`（{_url_host(url) or url}）尚未配置 API Key，请在右侧「设置」抽屉中填写对应的 API Key 后重试。"})
         return
@@ -793,9 +918,10 @@ def stream_agent_chat(
     active_session_id = session_id
 
     try:
-        for _ in range(max_tool_rounds + 1):
-            turn_fn = _stream_ollama_turn if prov == "ollama" else _stream_openai_turn
-            gen = turn_fn(url, key, model, conv, temperature=temperature)
+        turn_fn = _stream_ollama_turn if prov == "ollama" else _stream_openai_turn
+        for round_idx in range(max_tool_rounds + 1):
+            allow_tools = round_idx < max_tool_rounds
+            gen = turn_fn(url, key, model, conv, temperature=temperature, enable_tools=allow_tools)
             assistant_msg = None
             while True:
                 try:
@@ -806,7 +932,7 @@ def stream_agent_chat(
                     break
 
             conv.append(assistant_msg)
-            tool_calls = assistant_msg.get("tool_calls") or []
+            tool_calls = (assistant_msg.get("tool_calls") or []) if allow_tools else []
             if not tool_calls:
                 break
 

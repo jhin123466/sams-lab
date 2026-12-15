@@ -1,11 +1,12 @@
-"""agent_server.py — SAMs Discovery OpenAPI 工具服务器（v2，落地 ADR-0001～0008）。
+"""agent_server.py — SAMs Discovery OpenAPI 工具服务器（v3.5，落地 ADR-0001～0010）。
 
 核心契约：
   - 三条设计路线（quick_design / explore_sams / stepwise_design）统一接收 DesignBrief；
-  - 单一计算口径：perovskite_vbm 非对称对齐 + GFN2-xTB 唯一几何与有符号轴向偶极 μ∥ + logP 双边窗口；
-  - 物理指标视图：隐藏黑盒 fitness 小数、weakest、pool_size、cid 及原始杂口径文献 HOMO/LUMO；
-  - 步进协同设计维护持久化 DesignSession（跨轮去重 + 钦点 Shortlist + 否决记忆）与三档取代模式；
-  - 合成审查采用两层架构：初筛快速门槛（SA<=2.5）+ Shortlist 外部逆合成树搜索插件。
+  - 单一计算口径：perovskite_vbm 非对称紧对齐 [VBM+0.01, VBM+0.10] eV + GFN2-xTB 标量 MACE ft821 偶极（ADR-0009）+ logP 双边窗口；
+  - 严格真 DFT 优先边界（944 唯一分子：269 文献库全覆写 + 821 DFT 库 + 19 裸核 + 本机 PySCF 验真回流）；
+  - 物理指标视图：隐藏黑盒 fitness 小数、weakest、pool_size、cid 及杂口径原文献 HOMO/LUMO；单结 SQ 极限（33.7%）显式标注；
+  - 步进协同设计维护持久化 DesignSession（跨轮去重 + 钦点 Shortlist + 独立 unpin/reject）与三档取代模式；
+  - 合成审查采用轻量图拓扑 + 结构化断键摘要 + 大模型逆合成推断（ADR-0010）；新增 GFN2-xTB 3D 构象接口。
 """
 from __future__ import annotations
 
@@ -60,10 +61,12 @@ app = FastAPI(
     ),
     servers=[{"url": PUBLIC_BASE}],
 )
+_CORS_ENV = os.environ.get("SAMS_CORS_ORIGINS", "*").strip()
+_CORS_ORIGINS = [x.strip() for x in _CORS_ENV.split(",") if x.strip()] or ["*"]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=_CORS_ORIGINS,
+    allow_credentials=(_CORS_ORIGINS != ["*"]),
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -80,7 +83,7 @@ def _mol_png_url(smiles: str, size: tuple[int, int] = (420, 280), prefix: str = 
         rdDepictor.Compute2DCoords(mol)
         img = Draw.MolToImage(mol, size=size)
         img.save(str(out))
-    return f"{PUBLIC_BASE}/static/mols/{prefix}{h}.png"
+    return f"/static/mols/{prefix}{h}.png"
 
 
 def _latest_cid() -> Optional[str]:
@@ -134,13 +137,88 @@ def _pack_top_molecules(cid: str, top_n: int = 3, goal: Optional[dict] = None) -
     }
 
 
+_PA_SMARTS = Chem.MolFromSmarts("[PX4](=O)([OX2H])[OX2H]")
+_CA_SMARTS = Chem.MolFromSmarts("[CX3](=O)[OX2H]")
+_CA_ANION_SMARTS = Chem.MolFromSmarts("[CX3](=O)[O-]")
+_DFT_821_CACHE: Optional[list[dict]] = None
+
+
 def _match_anchor(smi: str, anc_pref: str, anc_col: str = "") -> bool:
     p = (anc_pref or "any").strip().lower()
+    if p in ("any", ""):
+        return True
+    mol = Chem.MolFromSmiles(smi) if smi else None
+    if mol is not None:
+        has_pa = mol.HasSubstructMatch(_PA_SMARTS)
+        has_ca = mol.HasSubstructMatch(_CA_SMARTS) or mol.HasSubstructMatch(_CA_ANION_SMARTS)
+        if p in ("phosphonic", "pa"):
+            return has_pa and not has_ca
+        if p in ("carboxylic", "ca"):
+            return has_ca and not has_pa
     if p in ("phosphonic", "pa"):
-        return "P(=O)(O)O" in smi or "phosphonic" in anc_col.lower()
+        return "phosphonic" in anc_col.lower()
     if p in ("carboxylic", "ca"):
-        return "C(=O)O" in smi or "carboxyl" in anc_col.lower()
+        return "carboxyl" in anc_col.lower()
     return True
+
+
+def _aliphatic_chain_carbons(ch_smi: str) -> Optional[int]:
+    """用 RDKit 精确统计 N-支链中连接锚定基团前的脂肪碳数，不受 Cl/其他元素字符干扰。"""
+    clean = (ch_smi or "").replace("[13CH3]", "C").replace("[13C]", "C").replace("*", "C")
+    mol = Chem.MolFromSmiles(clean)
+    if mol is None:
+        return None
+    # 去掉 [13CH3] 占位映射产生的 1 个锚接标记碳以及羧酸羰基碳
+    has_ca = mol.HasSubstructMatch(_CA_SMARTS)
+    aliph_c = sum(1 for a in mol.GetAtoms() if a.GetAtomicNum() == 6 and not a.GetIsAromatic())
+    # 占位标记 [13CH3]/[*] 引入 1 个碳；若带 -COOH，羰基碳不算烷基链碳
+    return max(0, aliph_c - 1 - (1 if has_ca else 0))
+
+
+def _disconnection_summary(mol, core: str, site: Optional[str], subs: list[str]) -> dict:
+    """为 LLM 逆合成推断提供零截断、结构化的环系与关键可断键摘要。"""
+    ri = mol.GetRingInfo()
+    n_rings = ri.NumRings()
+    n_arom_rings = sum(1 for r in ri.AtomRings() if all(mol.GetAtomWithIdx(i).GetIsAromatic() for i in r))
+    het = {}
+    for a in mol.GetAtoms():
+        sym = a.GetSymbol()
+        if sym not in ("C", "H"):
+            het[sym] = het.get(sym, 0) + 1
+    key_bonds = []
+    for b in mol.GetBonds():
+        if b.IsInRing():
+            continue
+        a1, a2 = b.GetBeginAtom(), b.GetEndAtom()
+        s1, s2 = a1.GetSymbol(), a2.GetSymbol()
+        if (s1 == "N" and a1.IsInRing() and s2 == "C" and not a2.IsInRing()) or (
+            s2 == "N" and a2.IsInRing() and s1 == "C" and not a1.IsInRing()
+        ):
+            key_bonds.append("N(core)-C(alkyl) [N-alkylation]")
+        elif a1.GetIsAromatic() and a2.GetIsAromatic():
+            key_bonds.append("C(Ar)-C(Ar) [Suzuki/cross-coupling]")
+        elif (a1.GetIsAromatic() and s2 in ("F", "Cl", "Br", "I")) or (
+            a2.GetIsAromatic() and s1 in ("F", "Cl", "Br", "I")
+        ):
+            hal = s2 if s2 in ("F", "Cl", "Br", "I") else s1
+            key_bonds.append(f"C(Ar)-{hal} [halogenated precursor / halogenation]")
+        elif (a1.GetIsAromatic() and s2 in ("O", "S")) or (a2.GetIsAromatic() and s1 in ("O", "S")):
+            h_el = s2 if s2 in ("O", "S") else s1
+            key_bonds.append(f"C(Ar)-{h_el}R [ether/thioether]")
+    anchor_type = "phosphonic" if mol.HasSubstructMatch(_PA_SMARTS) else (
+        "carboxylic" if mol.HasSubstructMatch(_CA_SMARTS) else "other"
+    )
+    return {
+        "core": core,
+        "site": site or "-",
+        "subs": subs,
+        "anchor": anchor_type,
+        "heavy_atoms": mol.GetNumHeavyAtoms(),
+        "rings_total": n_rings,
+        "rings_aromatic": n_arom_rings,
+        "heteroatoms": het,
+        "key_disconnections": sorted(set(key_bonds))[:8],
+    }
 
 
 # ------------------------------------------------------------------ Pydantic 请求模型（统一 DesignBrief）
@@ -181,6 +259,7 @@ class StepwiseReq(DesignBrief):
 class ShortlistUpdateReq(BaseModel):
     session_id: str = Field(..., description="目标 DesignSession ID")
     pin_smiles: list[str] = Field(default_factory=list, description="加入 Shortlist 的 SMILES")
+    unpin_smiles: list[str] = Field(default_factory=list, description="仅移出 Shortlist（不永久拉黑）的 SMILES")
     reject_smiles: list[str] = Field(default_factory=list, description="从 Shortlist 移除并记入否决的 SMILES")
     reject_motifs: list[str] = Field(default_factory=list, description="记入会话否决列表的取代基关键词")
 
@@ -357,7 +436,8 @@ def quick_design(req: QuickDesignReq):
     goal = req.to_goal(S.load_goal(HERE / "goal_start.json"))
     core_kw = req.core_pref.strip().lower()
 
-    # 1) 检索 269 文献库（使用独立自算缓存，绝不输出杂口径原文献 HOMO/LUMO）
+    # 1) 检索 269 文献库（使用统一 B3LYP/def2-SVP 真 DFT 优先库，绝不输出杂口径原文献 HOMO/LUMO）
+    import structural as ST
     lit_db = ref_kb.merged_db()
     lit_rows = []
     for x in lit_db:
@@ -365,6 +445,7 @@ def quick_design(req: QuickDesignReq):
             continue
         if not _match_anchor(x["smiles"], req.anchor, x["anchor"]):
             continue
+        ann = ST.annotate(x["smiles"])
         r = {
             "smiles": x["smiles"],
             "HOMO_eV": x.get("HOMO_eV"),
@@ -373,6 +454,8 @@ def quick_design(req: QuickDesignReq):
             "SA": x.get("SA"),
             "logP": x.get("logP"),
             "sim_max": 0.0,
+            "site": ann.get("site") or "-",
+            "subs_named": ",".join(ann.get("subs") or []) or "-",
             "metric_source": x.get("metric_source") or "surrogate_pred",
             "dft_source": x.get("dft_source") or "",
             "_meta": x,
@@ -385,8 +468,8 @@ def quick_design(req: QuickDesignReq):
             r["logP"] = round(float(lp), 3) if lp is not None else ""
         lit_rows.append(r)
 
-    # 文献库自算缓存中偶极可能尚未全量补齐，允许按已算 HOMO/logP/SA 统一排序
-    lit_goal = dict(goal)
+    # 269 文献库已全量覆写 B3LYP/def2-SVP 真值，按真值直接打分（绕开代理线性校准偏移）
+    lit_goal = {**goal, "dipole_cal": {"xtb": [1.0, 0.0]}}
     if lit_rows and not any(r.get("dipole_xtb_D") not in (None, "") for r in lit_rows):
         lit_goal["dipole_mode"] = "off"
     S.compose(lit_rows, lit_goal, source="xtb")
@@ -398,7 +481,6 @@ def quick_design(req: QuickDesignReq):
         )
     )
 
-    # 对排在前 top_n 的文献分子，若偶极缓存尚未补齐则实时补算（仅 3-4 个，秒级），确保前端不出现空白 '-'
     top_lit_slice = lit_rows[:req.top_n]
     need_dip_smis = [r["smiles"] for r in top_lit_slice if r.get("dipole_xtb_D") in (None, "")]
     if need_dip_smis:
@@ -410,7 +492,7 @@ def quick_design(req: QuickDesignReq):
                 hit = by_s.get(r["smiles"])
                 if hit and hit.get("dipole_xtb_D") not in (None, ""):
                     r["dipole_xtb_D"] = hit["dipole_xtb_D"]
-            S.compose(top_lit_slice, goal, source="xtb")
+            S.compose(top_lit_slice, lit_goal, source="xtb")
         except Exception:                             # noqa: BLE001
             pass
 
@@ -420,7 +502,7 @@ def quick_design(req: QuickDesignReq):
         url = _mol_png_url(meta["smiles"])
         lit_top.append(
             format_physical_item(
-                r, goal, rank=idx,
+                r, lit_goal, rank=idx,
                 core=meta["backbone"] or B.core_of(meta["smiles"]),
                 image_url=url,
                 extra={
@@ -429,64 +511,63 @@ def quick_design(req: QuickDesignReq):
                     "n_devices": meta["n_devices"],
                     "pce_median": meta["pce_median"],
                     "pce_best": meta["pce_best"],
+                    "architecture": meta.get("architecture", "single_junction"),
+                    "above_sq_limit": bool(meta.get("above_sq_limit", False)),
                     "source": "269_ref_self_scored",
                 },
             )
         )
 
-    # 2) 检索 821 统一 B3LYP/def2-SVP DFT 库（统一用 score.py 非对称 VBM 对齐 + logP + SA 排序）
+    # 2) 检索 821 统一 B3LYP/def2-SVP DFT 库（首次内存预建真实 SA/logP/core/sim_max，绝不硬编码）
+    global _DFT_821_CACHE
     from janusfc import filter as _jf
-    dft_csv = HERE / "data" / "tm_pass_821.csv"
-    dft_rows = []
-    if dft_csv.is_file():
-        with dft_csv.open(newline="", encoding="utf-8-sig") as fh:
-            for r in csv.DictReader(fh):
-                smi = (r.get("smiles") or "").strip()
-                if not smi or not _match_anchor(smi, req.anchor):
-                    continue
-                try:
-                    homo = float(r.get("dft_homo_eV") or "")
-                    dip = float(r.get("dft_dipole_D") or "")
-                except ValueError:
-                    continue
-                if not (math.isfinite(homo) and math.isfinite(dip)):
-                    continue
-                cname = None
-                if core_kw:
+    if _DFT_821_CACHE is None:
+        dft_csv = HERE / "data" / "tm_pass_821.csv"
+        cache_rows = []
+        if dft_csv.is_file():
+            with dft_csv.open(newline="", encoding="utf-8-sig") as fh:
+                for r in csv.DictReader(fh):
+                    smi = (r.get("smiles") or "").strip()
+                    if not smi:
+                        continue
+                    try:
+                        homo = float(r.get("dft_homo_eV") or "")
+                        dip = float(r.get("dft_dipole_D") or "")
+                    except ValueError:
+                        continue
+                    if not (math.isfinite(homo) and math.isfinite(dip)):
+                        continue
                     mol = Chem.MolFromSmiles(smi)
                     cname, _ = _jf.identify_core(mol) if mol else (None, None)
-                    if not cname or core_kw not in cname.lower():
-                        continue
-                # 821 DFT 库已是真值，直接按真值构造输入并绕开 MACE 偏差扣除
-                dft_rows.append({
-                    "smiles": smi,
-                    "HOMO_eV": homo,
-                    "dipole_xtb_D": dip,
-                    "metric_source": "dft_B3LYP_def2SVP",
-                    "dft_source": "821_dft_B3LYP_def2SVP",
-                    "site": r.get("site") or "-",
-                    "subs_named": r.get("subs") or r.get("fam") or "-",
-                    "SA": 2.2,
-                    "sim_max": 0.5,
-                    "_cname": cname,
-                })
+                    sv, _ = sa(smi)
+                    lp, _ = calc_logp(smi)
+                    near = ref_kb.nearest(smi)
+                    cache_rows.append({
+                        "smiles": smi,
+                        "HOMO_eV": homo,
+                        "dipole_xtb_D": dip,
+                        "metric_source": "dft_B3LYP_def2SVP",
+                        "dft_source": "821_dft_B3LYP_def2SVP",
+                        "site": r.get("site") or "-",
+                        "subs_named": r.get("subs") or r.get("fam") or "-",
+                        "SA": round(float(sv), 2) if sv is not None else "",
+                        "logP": round(float(lp), 2) if lp is not None else "",
+                        "sim_max": near.get("sim_max"),
+                        "nearest_known": near.get("nearest_known") or "",
+                        "_cname": cname or "other",
+                    })
+        _DFT_821_CACHE = cache_rows
+
+    dft_rows = [
+        dict(r) for r in (_DFT_821_CACHE or [])
+        if _match_anchor(r["smiles"], req.anchor)
+        and (not core_kw or core_kw in (r.get("_cname") or "").lower())
+    ]
 
     dft_goal = {**goal, "dipole_cal": {"xtb": [1.0, 0.0]}}
-    # 先粗算 HOMO+偶极排序取前 25，再补精算 SA、logP、core
     S.compose(dft_rows, dft_goal, source="xtb")
     dft_rows.sort(key=lambda r: -float(r.get("fitness") or -1))
-    shortlist_dft = dft_rows[:25]
-    for r in shortlist_dft:
-        sv, _ = sa(r["smiles"])
-        lp, _ = calc_logp(r["smiles"])
-        r["SA"] = round(float(sv), 2) if sv is not None else ""
-        r["logP"] = round(float(lp), 2) if lp is not None else ""
-        if not r.get("_cname"):
-            mol = Chem.MolFromSmiles(r["smiles"])
-            cname, _ = _jf.identify_core(mol) if mol else (None, None)
-            r["_cname"] = cname or "other"
-    S.compose(shortlist_dft, dft_goal, source="xtb")
-    shortlist_dft.sort(key=lambda r: -float(r.get("fitness") or -1))
+    shortlist_dft = dft_rows[:req.top_n]
 
     dft_top = []
     for idx, r in enumerate(shortlist_dft[:req.top_n], 1):
@@ -519,9 +600,8 @@ def quick_design(req: QuickDesignReq):
     }
 
 
-@app.post("/tools/explore_sams", summary="路线2·完整流程设计：三段物理漏斗（VBM 预选核 → 2D 廉价预筛 → 3D 精算）")
-def explore_sams(req: ExploreReq, on_progress=None):
-    """按 DesignBrief 启动三段物理漏斗：第1段按 19 核真 DFT 基准锁定 VBM 可达母核，第2段用 RDKit SA/logP 廉价预筛，第3段对聚焦后的高潜力池跑 xTB+GPU 精算。"""
+def _explore_sams_impl(req: ExploreReq, on_progress=None):
+    """路线 2 内部实现（接受可选 on_progress 回调，不向 OpenAPI 暴露）。"""
     def _emit(msg: str) -> None:
         if callable(on_progress):
             on_progress(msg)
@@ -568,9 +648,14 @@ def explore_sams(req: ExploreReq, on_progress=None):
     return res
 
 
-@app.post("/tools/stepwise_design", summary="路线3·步进协同设计：带持久化会话与三档取代模式的小批量迭代")
-def stepwise_design(req: StepwiseReq, on_progress=None):
-    """以选定母核、烷基链长与取代模式（symmetric/mono/asymmetric）生成小批量候选并算完物理指标，自动跨轮去重并维护钦点 Shortlist。"""
+@app.post("/tools/explore_sams", summary="路线2·完整流程设计：三段物理漏斗（VBM 预选核 → 2D 廉价预筛 → 3D 精算）")
+def explore_sams(req: ExploreReq):
+    """按 DesignBrief 启动三段物理漏斗：第1段按 19 核真 DFT 基准锁定 VBM 可达母核，第2段用 RDKit SA/logP 廉价预筛，第3段对聚焦后的高潜力池跑 xTB+GPU 精算。"""
+    return _explore_sams_impl(req)
+
+
+def _stepwise_design_impl(req: StepwiseReq, on_progress=None):
+    """路线 3 内部实现（接受可选 on_progress 回调，不向 OpenAPI 暴露）。"""
     def _emit(msg: str) -> None:
         if callable(on_progress):
             on_progress(msg)
@@ -601,14 +686,10 @@ def stepwise_design(req: StepwiseReq, on_progress=None):
     for extra_f in (HERE / "learn_extra_ewg.txt", HERE / "learn_extra_pi.txt"):
         if extra_f.is_file():
             seeds.append(str(extra_f))
-    if core_name in CR.EXTRA_CORES:
-        sf = HERE / "data" / "stepwise_core_seeds.txt"
-        CR.write_seed_file(sf, [core_name])
-        seeds.append(str(sf))
 
     extra = HERE / "data" / "learn_plus.txt"
     extra_path = str(extra) if extra.is_file() else str(JG.DEFAULT_EXTRA)
-    from janusfc.filter import make_core_family_filter
+    from janusfc.filter import check_hard_rules, make_core_family_filter
     from janusfc.fixedcore import FixedCoreSpace
 
     seed_lines = []
@@ -616,11 +697,15 @@ def stepwise_design(req: StepwiseReq, on_progress=None):
         pf = Path(p)
         if pf.is_file():
             seed_lines += [ln.strip() for ln in pf.read_text(encoding="utf-8-sig").splitlines() if ln.strip()]
+    if core_name in CR.EXTRA_CORES:
+        # 内存中直接追加目标核种子，消除共享临时文件并发覆写竞态
+        seed_lines += CR.extra_seed_smiles([core_name])
 
     filt = make_core_family_filter(
         str(JG.DEFAULT_SEEDS[0]),
         extra_smiles_file=extra_path,
         pairwise_symmetric=(req.substitution_mode == "symmetric"),
+        anchor=req.anchor,
         verbose=False,
     )[0]
     space = FixedCoreSpace.from_seeds(seed_lines)
@@ -630,23 +715,17 @@ def stepwise_design(req: StepwiseReq, on_progress=None):
     def _cand_valid(smi: str) -> bool:
         if CR.has_nonaromatic_alkene(smi):
             return False
-        if req.anchor == "carboxylic":
-            mol = Chem.MolFromSmiles(smi)
-            return mol is not None and "C(=O)O" in smi and "P(=O)(O)O" not in smi
+        ok_hr, _ = check_hard_rules(smi, anchor=req.anchor, max_heavy=68)
+        if not ok_hr:
+            return False
         return bool(filt(smi))
 
     def _chain_ok(ch: str) -> bool:
-        if req.anchor == "carboxylic" and "C(=O)O" not in ch:
+        if not _match_anchor(ch.replace("[13CH3]", "C").replace("*", "C"), req.anchor):
             return False
-        if req.anchor == "phosphonic" and "P(=O)(O)O" not in ch:
-            return False
-        c_only = ch.replace("*", "").replace("[13CH3]", "")
-        if "P(" in c_only:
-            prefix = c_only.split("P(")[0]
-            return prefix.count("C") == req.chain_carbons and "c" not in prefix
-        if "C(" in c_only:
-            prefix = c_only.split("C(")[0]
-            return prefix.count("C") == req.chain_carbons and "c" not in prefix
+        n_c = _aliphatic_chain_carbons(ch)
+        if n_c is not None:
+            return n_c == req.chain_carbons
         return True
 
     matched_chains = [c for c in space.chains if _chain_ok(c)] or list(space.chains[:2])
@@ -752,6 +831,12 @@ def stepwise_design(req: StepwiseReq, on_progress=None):
     }
 
 
+@app.post("/tools/stepwise_design", summary="路线3·步进协同设计：带持久化会话与三档取代模式的小批量迭代")
+def stepwise_design(req: StepwiseReq):
+    """以选定母核、烷基链长与取代模式（symmetric/mono/asymmetric）生成小批量候选并算完物理指标，自动跨轮去重并维护钦点 Shortlist。"""
+    return _stepwise_design_impl(req)
+
+
 @app.get("/tools/list_sessions", summary="列出所有持久化步进协同设计会话")
 def list_sessions():
     """供前端或对话查询历史 DesignSession 及其 Shortlist 数量。"""
@@ -855,6 +940,7 @@ def update_shortlist(req: ShortlistUpdateReq):
     DS.apply_feedback(
         sess,
         pin_smiles=req.pin_smiles,
+        unpin_smiles=req.unpin_smiles,
         reject_smiles=req.reject_smiles,
         reject_motifs=req.reject_motifs,
     )
@@ -951,9 +1037,8 @@ def score_smiles(req: ScoreReq):
     return res
 
 
-@app.post("/tools/run_fast_dft", summary="本机 PySCF 快速真 DFT 单点验真（RI-B3LYP/def2-SVP @ GFN2-xTB）")
-def run_fast_dft(req: FastDFTReq, on_progress=None):
-    """对指定 SMILES（最多 3 个）执行本机 PySCF 快速 DFT 单点计算（优先命中真 DFT 缓存），算完后自动回流至真 DFT 库供全局热加载。"""
+def _run_fast_dft_impl(req: FastDFTReq, on_progress=None):
+    """本机 PySCF 快速真 DFT 内部实现（接受可选 on_progress 回调，不向 OpenAPI 暴露）。"""
     def _emit(msg: str) -> None:
         if callable(on_progress):
             on_progress(msg)
@@ -1038,6 +1123,33 @@ def run_fast_dft(req: FastDFTReq, on_progress=None):
                     gap_eV=gap_v,
                     method=method_lbl,
                 )
+                # 将新验真结果同步回流到 DFT 校准台账，形成「验真 → 校准表增长」数据闭环
+                try:
+                    import dft_ledger
+                    import homo_cal
+                    tm_dir = str(HERE.parent / "skills" / "tm-homo")
+                    if tm_dir not in sys.path:
+                        sys.path.insert(0, tm_dir)
+                    import tm_homo as _tm
+                    pred_h, _ = _tm.homo(smi)
+                    if pred_h is not None:
+                        dft_ledger.append(
+                            [{
+                                "smiles": smi,
+                                "dft": homo_v,
+                                "ft": float(pred_h),
+                                "delta": round(float(homo_v) - float(pred_h), 4),
+                                "dft_dipole_D": dip_v,
+                                "basis": "def2svp",
+                                "site": ann.get("site") or "",
+                                "subs": ",".join(ann.get("subs") or []),
+                            }],
+                            campaign="pyscf_fast_dft",
+                            round_id="online",
+                        )
+                        homo_cal.save_table()
+                except Exception:                     # noqa: BLE001
+                    pass
             _emit(f"DFT 验真 {idx}/{len(smis)} ({core})：完成（HOMO {homo_v:.3f} eV, {wall_s}s）")
 
         row = {
@@ -1051,7 +1163,7 @@ def run_fast_dft(req: FastDFTReq, on_progress=None):
             "logP": round(float(lp), 3) if lp is not None else None,
             "sim_max": near.get("sim_max"),
             "nearest_known": near.get("nearest_known") or "",
-            "metric_source": "dft_B3LYP_def2SVP",
+            "metric_source": "dft_B3LYP_def2TZVP" if req.mode == "tzvp" else "dft_B3LYP_def2SVP",
             "dft_source": dft_src,
             "homo_ood": False,
         }
@@ -1082,8 +1194,14 @@ def run_fast_dft(req: FastDFTReq, on_progress=None):
         "brief": req.summary_dict(),
         "items": items,
         "markdown_images": "\n".join(imgs),
-        "note": "本机 PySCF 快速 DFT 采用 Gaussian 等价泛函 b3lypg/def2-SVP（同几何误差 ~0.0003 eV），算完已自动写入真 DFT 库。",
+        "note": "本机 PySCF 快速 DFT 采用 Gaussian 等价泛函 b3lypg/def2-SVP（同几何误差 ~0.0003 eV），算完已自动写入真 DFT 库与校准台账。",
     }
+
+
+@app.post("/tools/run_fast_dft", summary="本机 PySCF 快速真 DFT 单点验真（RI-B3LYP/def2-SVP @ GFN2-xTB）")
+def run_fast_dft(req: FastDFTReq):
+    """对指定 SMILES（最多 3 个）执行本机 PySCF 快速 DFT 单点计算（优先命中真 DFT 缓存），算完后自动回流至真 DFT 库供全局热加载。"""
+    return _run_fast_dft_impl(req)
 
 
 def _mol_to_topology_mermaid(mol) -> str:
@@ -1094,7 +1212,7 @@ def _mol_to_topology_mermaid(mol) -> str:
         sym = a.GetSymbol()
         arom = "*" if a.GetIsAromatic() else ""
         lines.append(f"  a{idx}[\"{sym}{idx}{arom}\"]")
-    bmap = {1.0: "---", 1.5: "-.-", 2.0: "===", 3.0: "===#==="}
+    bmap = {1.0: "---", 1.5: "-.-", 2.0: "===", 3.0: "==="}
     for b in mol.GetBonds():
         u, v = b.GetBeginAtomIdx(), b.GetEndAtomIdx()
         conn = bmap.get(b.GetBondTypeAsDouble(), "---")
@@ -1162,6 +1280,7 @@ def check_synthesizability(req: SynthReq):
         url = _mol_png_url(smi)
         if url:
             imgs.append(f"![#{idx} {core}]({url})")
+        disc_sum = _disconnection_summary(mol, core, ann.get("site"), subs)
         items.append({
             "index": idx,
             "core": core,
@@ -1171,7 +1290,8 @@ def check_synthesizability(req: SynthReq):
             "sa_pass_2_5": (sa_v is not None and sa_v <= 2.5),
             "risk_flags": risks,
             "retrosynthesis_hints": hints,
-            "topology_graph": mc_graph,
+            "disconnection_summary": disc_sum,
+            "topology_graph": mc_graph.replace("===#===", "==="),
             "image_url": url,
             "smiles": smi,
         })

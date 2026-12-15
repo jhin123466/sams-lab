@@ -307,7 +307,12 @@ def stage_validate(rows: list, n: int = 5, basis: str = "def2svp",
     选谁：偶极在带内（f_dip=1.0）优先，其次 fitness 高的，跳过已验证的。
     写回：`dft_homo_eV / dft_dipole_D / validated=True`（STICKY，重算不被覆盖）。
     """
-    import g16
+    try:
+        import g16
+    except ImportError:
+        return {"n": 0, "rows": [], "mae": None, "offset": None,
+                "error": "G16_UNAVAILABLE: 请改用本机跨平台 skills/pyscf-dft（POST /tools/run_fast_dft）",
+                "n_sent": 0}
 
     if dft_budget is not None:
         if dft_budget <= 0:
@@ -572,17 +577,19 @@ def run_round(cfg: dict, goal: dict, limit: int = 200, no_score: bool = False,
     kept_filtered: list[str] = []
     anchor_pref = (goal.get("anchor") or "any").strip().lower()
 
-    def _anchor_ok(smi: str) -> bool:
-        if anchor_pref in ("phosphonic", "pa"):
-            return "P(=O)(O)O" in smi
-        if anchor_pref in ("carboxylic", "ca"):
-            return "C(=O)O" in smi and "P(=O)(O)O" not in smi
-        return True
+    _use("janus-generate")
+    import janus_generate as _jg
+    _jg._ensure_janusfc()
+    from janusfc.filter import check_hard_rules as _check_hard_rules
+
+    def _hard_ok(smi: str) -> bool:
+        ok, _ = _check_hard_rules(smi, anchor=anchor_pref, max_heavy=68)
+        return ok and not CR.has_nonaromatic_alkene(smi)
 
     for _ in range(3):
         attempts += 1
         if allowed_cores:
-            # 路线 2 均衡漏斗：直接走 2C/3C/4C 多链长 × 跨类取代基交错枚举（含裸核/卤素/EWG/EDG/单取代）
+            # 路线 2 均衡漏斗：2C/3C/4C 多链长 × 跨类取代基交错枚举，并强制过全部 11 条化学硬规则
             t_gen = time.time()
             seed_lines: list[str] = []
             for p_src in [cfg["learn_source"]] + list(cfg.get("seeds", ())):
@@ -595,12 +602,10 @@ def run_round(cfg: dict, goal: dict, limit: int = 200, no_score: bool = False,
                 anchor=anchor_pref,
                 per_core=max(180, limit * 8),
             )
+            kept_filtered = [s for s in gen_smis if _hard_ok(s)]
             g = {"smiles": gen_smis, "error": None, "seconds": round(time.time() - t_gen, 2), "whitelist": None}
-            f = {"kept": gen_smis, "n_kept": len(gen_smis), "drop_rate": 0.0, "error": None}
-            kept_filtered = [
-                s for s in gen_smis
-                if _anchor_ok(s) and not CR.has_nonaromatic_alkene(s)
-            ]
+            drop_rate = round(1.0 - len(kept_filtered) / max(len(gen_smis), 1), 3)
+            f = {"kept": kept_filtered, "n_kept": len(kept_filtered), "drop_rate": drop_rate, "error": None}
             break
         g = stage_generate(cfg["learn_source"], cfg.get("extra"), cfg.get("seeds", ()),
                            mode=cfg.get("mode", "pairs"),
@@ -609,8 +614,7 @@ def run_round(cfg: dict, goal: dict, limit: int = 200, no_score: bool = False,
         kept_filtered = [
             s for s in (f["kept"] or [])
             if (not allowed_cores or B.core_of(s) in allowed_cores)
-            and _anchor_ok(s)
-            and not CR.has_nonaromatic_alkene(s)
+            and _hard_ok(s)
         ]
         if f["error"] or (limit > 0 and len(kept_filtered) >= max(limit * 6, 120)) or len(g["smiles"]) <= prev_raw_n:
             break
@@ -832,7 +836,7 @@ if __name__ == "__main__":
     ap.add_argument("--source", choices=("xtb", "etkdg"),
                     help="本轮偶极口径（etkdg 只配粗筛）")
     ap.add_argument("--screen", help="③ 的产出（screen_*.json，逗号分隔）-> 当 ④ 的白名单")
-    ap.add_argument("--goal", type=Path, default=HERE / "goal.json")
+    ap.add_argument("--goal", type=Path, default=HERE / "goal_start.json")
     ap.add_argument("--out-csv", type=Path, help="把本轮打分行落盘，便于画图/复算")
     a = ap.parse_args()
 
