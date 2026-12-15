@@ -1,4 +1,4 @@
-# SAMs Lab — 钙钛矿 SAM 自主发现 Agent 架构与使用指南（v3.1）
+# SAMs Lab — 钙钛矿 SAM 自主发现 Agent 架构与使用指南（v3.4）
 
 > 本文档与代码库完全同步，统一领域术语见根目录 [CONTEXT.md](../CONTEXT.md)，全部 10 项架构决策记录见 [docs/adr/](../docs/adr/)。
 
@@ -8,12 +8,12 @@
 
 **SAMs Lab** 是一套面向钙钛矿太阳能电池自组装单分子层（SAM）空穴传输材料的人机协同发现系统，实现「物理指标驱动检索 → 多核定向生成 → 真 DFT / 代理口径透明标注 → 逆合成推断 → 实验表与 3D 构象导出」的一体化闭环。
 
-- **独立交互前端（`frontend/`）**：React 19 + TypeScript + Vite + Tailwind CSS 单页应用，由 FastAPI 单端口（`http://127.0.0.1:8000`）托管。提供流式思考过程折叠展示、**物理指标视图**（2D 结构图 + 能级对齐标尺 + 红绿达标状态 + **DFT 真值 / 代理预测** 口径徽章）、19 核交互式选核抽屉、钦点 Shortlist（支持 CSV / 3D SDF / Markdown 导出）、多历史对话管理、分子卡片一键「微调」，以及自由配置的 OpenAI 兼容 / Ollama 多模型管理与模型列表探测。
+- **独立交互前端（`frontend/`）**：React 19 + TypeScript + Vite + Tailwind CSS 单页应用，由 FastAPI 单端口（`http://127.0.0.1:8000`）托管。提供流式思考过程折叠展示、实时 SSE 阶段进度条（`tool_progress` + 10 秒心跳保活）、**物理指标视图**（2D 结构图 + **3Dmol.js 交互式 GFN2-xTB 3D 构象弹窗** + 能级对齐标尺 + 红绿达标状态 + **DFT 真值 / 代理预测** 口径徽章）、19 核交互式选核抽屉、钦点 Shortlist（支持 CSV / 3D SDF / Markdown 导出）、多历史对话管理、分子卡片一键「微调」与「DFT 验真」，以及默认标准 OpenAI 兼容协议（DeepSeek 官方 `deepseek-chat`/`deepseek-reasoner`、OpenAI、OpenRouter、vLLM 等）与可选 Ollama 的自由模型配置与探测。
 - **科研工具后端（`campaign/agent_server.py` + `campaign/chat_runtime.py`）**：FastAPI 服务与流式 Function Calling 引擎，三条设计路线共享同一份结构化 `DesignBrief`（[ADR-0004](../docs/adr/0004-unified-design-brief-and-ref-kb-cache.md)），并由 `campaign/dft_truth.py` 统一把关「已有库/母核真 DFT 优先、新生成分子代理预测」的口径边界。
 - **物理计算与可移植 Skill 层（`skills/`）**：
   - 电子结构代理：`tm-homo`（基于 821 条 `B3LYP/def2-SVP` 二次微调的 Transformer-M，`val MAE = 0.094 eV`，全库回测 `MAE = 0.035 eV, r = 0.989`）。
   - 分子偶极代理：`dipole`（基于 `GFN2-xTB` 唯一几何的 `MACE ft821` 标量偶极模型，`MAE = 0.771 D`）。
-  - 3D 构象与物化性质：`conformer3d`（6 线程并行 `GFN2-xTB` + SDF 缓存）、`mol-logp`（Wildman-Crippen `logP`）、`sa-score`（RDKit SA）、`mol-draw`、`smiles-parse`、`split-core`、`janus-generate`、`gaussian-homo`（去设备绑定的通用 Gaussian 16 `.com/.log` 纯变换与单机/Slurm 模板）。
+  - 3D 构象、量子化学与物化性质：`conformer3d`（6 线程并行 `GFN2-xTB` + SDF 缓存）、`pyscf-dft`（跨平台本机快速真 DFT 单点 `RI-B3LYP(b3lypg)/def2-SVP @ GFN2-xTB`，算完自动回流真值库）、`mol-logp`（Wildman-Crippen `logP`）、`sa-score`（RDKit SA）、`mol-draw`、`smiles-parse`、`split-core`、`janus-generate`。
 
 ---
 
@@ -85,9 +85,9 @@
 ### API 端点一览（`campaign/agent_server.py`）
 - `GET /`：托管 SAMs Lab 独立前端（`frontend/dist`）。
 - `GET /health`：服务状态、19 核清单与真 DFT 真值覆盖统计。
-- `GET /api/models`、`POST /api/models/discover`、`POST /api/chat/stream`：多模型配置、自动探测模型列表、SSE 流式推理与多轮工具调用。
+- `GET /api/models`、`POST /api/models/discover`、`POST /api/chat/stream`：标准 OpenAI 兼容（含 DeepSeek 官方 `deepseek-reasoner` 多轮 `reasoning_content` 完整回传、裸域名自动补 `/v1`、同域 Key 隔离）与 Ollama 多模型配置、自动探测模型列表、SSE 流式推理、实时 `tool_progress` 阶段推送与多轮工具调用。
 - `GET /tools/list_core_benchmarks`、`POST /tools/quick_design`、`POST /tools/explore_sams`、`POST /tools/stepwise_design`：三条核心设计路线。
-- `POST /tools/score_smiles`、`POST /tools/run_fast_dft`（本机 PySCF `RI-B3LYP/def2-SVP` 即时验真并自动回流真值库）、`POST /tools/check_synthesizability`、`POST /tools/export_shortlist`、`POST /tools/update_shortlist`、`POST /tools/search_ref_kb`、`POST /tools/search_mechanism_kb`、`POST /tools/draw_molecules`。
+- `POST /tools/score_smiles`、`POST /tools/run_fast_dft`（本机 PySCF `RI-B3LYP/def2-SVP` 即时验真并自动回流真值库）、`POST /tools/mol_3d`（GFN2-xTB 3D 平衡构象 SDF 接口，供前端 `3Dmol.js` 弹窗渲染）、`POST /tools/check_synthesizability`、`POST /tools/export_shortlist`、`POST /tools/update_shortlist`、`POST /tools/search_ref_kb`、`POST /tools/search_mechanism_kb`、`POST /tools/draw_molecules`。
 
 ### 本地启动与验证
 
@@ -112,7 +112,7 @@ python campaign/smoke/test_agent_fixes.py
 | [ADR-0002](../docs/adr/0002-signed-axial-dipole.md) | 有符号轴向偶极 `μ∥` | 已被 ADR-0009 取代 |
 | [ADR-0009](../docs/adr/0009-revert-dipole-to-scalar-mace-xtb.md) | 回退为 GFN2-xTB 标量 MACE `ft821` 偶极（2.0–4.0 D 窗） | 已落地并验证 |
 | [ADR-0003](../docs/adr/0003-logp-wettability-window-in-fitness.md) | `logP` 双边窗口 `[2.0, 4.5]` 纳入排序 | 已落地并验证 |
-| [ADR-0004](../docs/adr/0004-unified-design-brief-and-ref-kb-cache.md) | 三路线统一 `DesignBrief` + 269 文献库真 DFT 优先隔离缓存 | 已落地（167/269 命中真 DFT，102 项已提交 G16） |
+| [ADR-0004](../docs/adr/0004-unified-design-brief-and-ref-kb-cache.md) | 三路线统一 `DesignBrief` + 269 文献库真 DFT 优先隔离缓存 | 已落地并验证（**269/269 100% 统一 PySCF 真 DFT 全覆写**，总真值库 944 唯一分子） |
 | [ADR-0005](../docs/adr/0005-stateful-stepwise-design-session.md) | 步进设计持久化 `DesignSession` + `Shortlist` + CSV/3D SDF 导出 | 已落地并验证 |
 | [ADR-0006](../docs/adr/0006-tiered-substitution-modes-and-nonplanar-cores.md) | 三档取代模式 + `strict_subs` 纯位点扫描 + 19 类平面/折角/3D 母核 + 禁非芳香 `C=C` | 已落地并验证（19/19 真 DFT 补齐） |
 | [ADR-0007](../docs/adr/0007-two-tier-retrosynthesis-for-shortlist.md) | 两层合成审查（外部逆合成树 API） | 已被 ADR-0010 取代 |

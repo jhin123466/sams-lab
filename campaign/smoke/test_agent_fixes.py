@@ -432,6 +432,84 @@ def test_route2_funnel_and_llm_budget() -> None:
     print("11. 路线 2 三段物理漏斗 + 优先取代基池 + LLM 回执防超限: PASS")
 
 
+def test_openai_deepseek_compat_and_mol3d() -> None:
+    """验证标准 OpenAI/DeepSeek 官方兼容协议（URL 规范化、同域 Key 隔离、reasoner 多轮工具回传）与 3D SDF 端点。"""
+    import http.server
+    import threading
+    import agent_server as SRV
+    import chat_runtime as CHAT
+
+    assert CHAT.normalize_base_url("openai", "https://api.deepseek.com") == "https://api.deepseek.com/v1"
+    assert CHAT.normalize_base_url("openai", "https://api.deepseek.com/v1/chat/completions") == "https://api.deepseek.com/v1"
+    assert CHAT.normalize_base_url("openai", "https://dashscope.aliyuncs.com/compatible-mode/v1") == "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    prov, url, key = CHAT.resolve_connection("deepseek-reasoner", "openai", "https://api.deepseek.com", "")
+    assert prov == "openai" and url == "https://api.deepseek.com/v1"
+    assert not key.startswith("ak-"), "不应把其他域名的历史 Key 串给 DeepSeek 官方"
+
+    seen = []
+
+    class _MockDeepSeek(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            return
+
+        def do_GET(self):
+            if self.path == "/v1/models":
+                body = json.dumps({"data": [{"id": "deepseek-chat"}, {"id": "deepseek-reasoner"}]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])).decode())
+            seen.append(body)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            if len(seen) == 1:
+                assert "temperature" not in body
+                chunks = [
+                    {"choices": [{"delta": {"reasoning_content": "先查母核基准表"}}]},
+                    {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_ds_1", "type": "function", "function": {"name": "list_core_benchmarks", "arguments": ""}}]}}]},
+                ]
+            else:
+                am = [m for m in body["messages"] if m.get("role") == "assistant"][-1]
+                assert am.get("reasoning_content") == "先查母核基准表"
+                assert am["tool_calls"][0]["function"]["arguments"] == "{}"
+                chunks = [{"choices": [{"delta": {"content": "19 核已加载"}}]}]
+            for ch in chunks:
+                self.wfile.write(("data: " + json.dumps(ch, ensure_ascii=False) + "\n\n").encode())
+            self.wfile.write(b"data: [DONE]\n\n")
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _MockDeepSeek)
+    port = srv.server_address[1]
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        disc = CHAT.discover_models("openai", f"http://127.0.0.1:{port}", "sk-test")
+        assert disc["ok"] and "deepseek-reasoner" in disc["models"]
+        evs = [
+            json.loads(line[5:].strip())
+            for line in CHAT.stream_agent_chat(
+                [{"role": "user", "content": "列出母核"}],
+                model="deepseek-reasoner",
+                provider="openai",
+                base_url=f"http://127.0.0.1:{port}",
+                api_key="sk-test",
+            )
+            if line.startswith("data:")
+        ]
+        ev_types = [e["type"] for e in evs]
+        assert "reasoning" in ev_types and "tool_result" in ev_types and "content" in ev_types and "done" in ev_types
+        assert "error" not in ev_types
+    finally:
+        srv.shutdown()
+
+    m3d = SRV.mol_3d(SRV.Mol3DReq(smiles="O=P(O)(O)CCn1c2ccccc2c2ccccc21", title="2PACz"))
+    assert "sdf" in m3d and "V2000" in m3d["sdf"] and m3d["n_atoms"] > 20
+    print("12. OpenAI/DeepSeek 官方协议兼容（reasoner 多轮工具回传）+ 3D SDF 端点: PASS")
+
+
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -446,4 +524,5 @@ if __name__ == "__main__":
     test_dft_truth_and_pyscf_skill()
     test_local_mechanism_kb()
     test_route2_funnel_and_llm_budget()
+    test_openai_deepseek_compat_and_mol3d()
     print("\nALL PASS")

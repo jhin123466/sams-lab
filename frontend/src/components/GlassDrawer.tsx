@@ -35,10 +35,12 @@ import { EnergyAlignmentBar } from './EnergyAlignmentBar'
 export type DrawerTab = 'cores' | 'shortlist' | 'history' | 'settings'
 
 const QUICK_ENDPOINTS: { label: string; provider: 'openai' | 'ollama'; base_url: string; sampleModel: string }[] = [
-  { label: 'DeepSeek 官方', provider: 'openai', base_url: 'https://api.deepseek.com/v1', sampleModel: 'deepseek-reasoner' },
+  { label: 'DeepSeek 官方 Chat', provider: 'openai', base_url: 'https://api.deepseek.com/v1', sampleModel: 'deepseek-chat' },
+  { label: 'DeepSeek 思考模型', provider: 'openai', base_url: 'https://api.deepseek.com/v1', sampleModel: 'deepseek-reasoner' },
+  { label: 'OpenAI 官方', provider: 'openai', base_url: 'https://api.openai.com/v1', sampleModel: 'gpt-4o' },
+  { label: 'OpenRouter', provider: 'openai', base_url: 'https://openrouter.ai/api/v1', sampleModel: 'deepseek/deepseek-chat-v3-0324' },
+  { label: '本机 Ollama (/v1)', provider: 'openai', base_url: 'http://127.0.0.1:11434/v1', sampleModel: 'qwen3:14b' },
   { label: 'Ollama Cloud', provider: 'ollama', base_url: 'https://ollama.com', sampleModel: 'deepseek-v4.1-flash:1017' },
-  { label: '本机 Ollama', provider: 'ollama', base_url: 'http://127.0.0.1:11434', sampleModel: 'qwen3:14b' },
-  { label: 'OpenRouter', provider: 'openai', base_url: 'https://openrouter.ai/api/v1', sampleModel: 'anthropic/claude-sonnet-4' },
 ]
 
 interface Props {
@@ -59,6 +61,7 @@ interface Props {
   onLaunchCore: (core: string, chainC: number, mode: SubstitutionMode) => void
   onRemoveShortlist: (smiles: string) => void
   onBatchRetro: (smilesList: string[]) => void
+  onView3D?: (item: MoleculeItem) => void
   threads: ConversationThread[]
   activeThreadId: string
   onSelectThread: (id: string) => void
@@ -84,6 +87,7 @@ export const GlassDrawer: React.FC<Props> = ({
   onLaunchCore,
   onRemoveShortlist,
   onBatchRetro,
+  onView3D,
   threads,
   activeThreadId,
   onSelectThread,
@@ -296,13 +300,24 @@ export const GlassDrawer: React.FC<Props> = ({
                           {m.name ? `${m.name} · ${m.core}` : m.core}
                           {m.site && m.site !== '-' ? ` @${m.site}` : ''}
                         </div>
-                        <button
-                          onClick={() => onRemoveShortlist(m.smiles)}
-                          className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                          title="移出 Shortlist"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {onView3D && (
+                            <button
+                              onClick={() => onView3D(m)}
+                              className="p-1 rounded text-slate-400 hover:text-[#0B57D0] hover:bg-blue-50 cursor-pointer"
+                              title="交互式 3D 构象预览"
+                            >
+                              <Box className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <button
+                            onClick={() => onRemoveShortlist(m.smiles)}
+                            className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                            title="移出 Shortlist"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                       {m.image_url && (
                         <img src={m.image_url} alt={m.core} className="h-24 mx-auto object-contain" />
@@ -494,7 +509,7 @@ export const GlassDrawer: React.FC<Props> = ({
                             ...activeProfile,
                             provider: q.provider,
                             base_url: q.base_url,
-                            model: activeProfile.builtin ? activeProfile.model : q.sampleModel,
+                            model: q.sampleModel,
                           })
                         }
                         className="text-[10px] px-2 py-0.5 rounded-full bg-[#F7F9FB] hover:bg-slate-100 border border-slate-200 text-slate-600 cursor-pointer"

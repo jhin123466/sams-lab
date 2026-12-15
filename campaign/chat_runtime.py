@@ -26,51 +26,112 @@ import ref_kb  # noqa: E402
 
 DEFAULT_MODELS = [
     {
-        "id": "deepseek-v4.1-flash:1017",
-        "label": "DeepSeek V4.1 Flash (1017)",
-        "provider": "ollama",
-        "base_url": "https://ollama.com",
-        "tag": "推荐 · 推理快",
-    },
-    {
-        "id": "deepseek-v4-pro:0813",
-        "label": "DeepSeek V4 Pro",
-        "provider": "ollama",
-        "base_url": "https://ollama.com",
-        "tag": "深度推理",
+        "id": "deepseek-chat",
+        "label": "DeepSeek Chat（官方 OpenAI 兼容）",
+        "provider": "openai",
+        "base_url": "https://api.deepseek.com/v1",
+        "tag": "推荐 · OpenAI 兼容",
     },
     {
         "id": "deepseek-reasoner",
-        "label": "DeepSeek Reasoner (官方)",
+        "label": "DeepSeek Reasoner（官方深度思考）",
         "provider": "openai",
         "base_url": "https://api.deepseek.com/v1",
+        "tag": "思考 + 工具调用",
+    },
+    {
+        "id": "deepseek-v4.1-flash:1017",
+        "label": "DeepSeek V4.1 Flash (Ollama Cloud)",
+        "provider": "ollama",
+        "base_url": "https://ollama.com",
+        "tag": "Ollama 云端",
+    },
+    {
+        "id": "gpt-4o",
+        "label": "OpenAI GPT-4o（官方）",
+        "provider": "openai",
+        "base_url": "https://api.openai.com/v1",
         "tag": "OpenAI 兼容",
     },
 ]
 
 
-def _fallback_key_from_local_db(provider: str) -> tuple[str, str]:
+def _url_host(url: str) -> str:
+    from urllib.parse import urlparse
+    try:
+        return (urlparse(url).hostname or "").lower()
+    except Exception:                                 # noqa: BLE001
+        return ""
+
+
+def _is_local_url(url: str) -> bool:
+    return _url_host(url) in ("127.0.0.1", "localhost", "::1")
+
+
+def normalize_base_url(provider: str, base_url: str) -> str:
+    """规范化用户填写的 Base URL：
+    - OpenAI 兼容协议下，若只填了裸域名（如 https://api.deepseek.com 或 https://api.openai.com），自动补 /v1；
+    - 若误粘了完整端点（.../chat/completions 或 .../models），自动剥离后缀回 Base URL；
+    - 保留自定义子路径（如 /compatible-mode/v1、/api/paas/v4）不动。
+    """
+    from urllib.parse import urlparse
+
+    prov = (provider or "openai").strip().lower()
+    url = (base_url or "").strip().rstrip("/")
+    if not url:
+        return ""
+    if not url.startswith(("http://", "https://")):
+        url = "https://" + url
+    if prov == "ollama":
+        for suf in ("/api/chat", "/api/tags", "/api/generate", "/v1/chat/completions", "/v1"):
+            if url.endswith(suf):
+                url = url[: -len(suf)].rstrip("/")
+        return url
+    for suf in ("/chat/completions", "/models"):
+        if url.endswith(suf):
+            url = url[: -len(suf)].rstrip("/")
+    parsed = urlparse(url)
+    if not parsed.path or parsed.path == "/":
+        url = f"{url}/v1"
+    return url
+
+
+def _fallback_key_from_local_db(provider: str, target_host: str = "") -> tuple[str, str]:
     """无本地数据库回退；凭据仅从请求头或环境变量读取。"""
     return "", ""
 
 
 def resolve_connection(model: str, provider: str = "", base_url: str = "", api_key: str = "") -> tuple[str, str, str]:
-    """返回 (provider, base_url, api_key)。"""
+    """返回 (provider, normalized_base_url, api_key)。默认优先标准 OpenAI 兼容协议。"""
     preset = next((m for m in DEFAULT_MODELS if m["id"] == model), None)
-    prov = (provider or (preset["provider"] if preset else "openai")).strip().lower()
-    url = (base_url or (preset["base_url"] if preset else "")).strip()
+    raw_url = (base_url or "").strip()
+    if provider:
+        prov = provider.strip().lower()
+    elif raw_url and ("ollama.com" in raw_url.lower() or ":11434" in raw_url) and "/v1" not in raw_url.lower():
+        prov = "ollama"
+    elif preset and (not raw_url or _url_host(raw_url) == _url_host(preset["base_url"])):
+        prov = preset["provider"]
+    else:
+        prov = "openai"
+
+    url = normalize_base_url(prov, raw_url or (preset["base_url"] if preset else ""))
     key = (api_key or "").strip()
+    host = _url_host(url)
 
     if not key:
         if prov == "ollama":
             key = os.environ.get("OLLAMA_API_KEY", "").strip()
         else:
-            key = (os.environ.get("SAMS_API_KEY") or os.environ.get("OPENAI_API_KEY") or "").strip()
+            if "deepseek" in host or model.lower().startswith("deepseek"):
+                key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+            key = key or (os.environ.get("SAMS_API_KEY") or os.environ.get("OPENAI_API_KEY") or "").strip()
     if not key or not url:
-        fb_url, fb_key = _fallback_key_from_local_db(prov)
-        url = url or fb_url
-        key = key or fb_key
-    return prov, url.rstrip("/"), key
+        fb_url, fb_key = _fallback_key_from_local_db(prov, target_host=host)
+        if not url and fb_url:
+            url = normalize_base_url(prov, fb_url)
+        if not key and fb_key:
+            key = fb_key
+    return prov, url, key
 
 
 def available_models() -> list[dict]:
@@ -436,21 +497,29 @@ def discover_models(provider: str, base_url: str, api_key: str = "") -> dict:
     import time
 
     prov = (provider or "openai").strip().lower()
-    url = (base_url or "").strip().rstrip("/")
+    url = normalize_base_url(prov, base_url)
     key = (api_key or "").strip()
     if not url:
         return {"ok": False, "models": [], "error": "请先填写 Base URL"}
+    host = _url_host(url)
     if not key:
-        _, fb_key = _fallback_key_from_local_db(prov)
+        if prov == "ollama":
+            key = os.environ.get("OLLAMA_API_KEY", "").strip()
+        else:
+            if "deepseek" in host:
+                key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+            key = key or (os.environ.get("SAMS_API_KEY") or os.environ.get("OPENAI_API_KEY") or "").strip()
+    if not key:
+        _, fb_key = _fallback_key_from_local_db(prov, target_host=host)
         key = fb_key
 
     headers = {}
     if key:
         headers["Authorization"] = f"Bearer {key}"
-    endpoint = f"{url}/api/tags" if prov == "ollama" else (url if url.endswith("/models") else f"{url}/models")
+    endpoint = f"{url}/api/tags" if prov == "ollama" else f"{url}/models"
     t0 = time.time()
     try:
-        with httpx.Client(timeout=httpx.Timeout(15.0, connect=8.0)) as client:
+        with httpx.Client(timeout=httpx.Timeout(15.0, connect=8.0), trust_env=not _is_local_url(url)) as client:
             resp = client.get(endpoint, headers=headers)
         ms = int((time.time() - t0) * 1000)
         if resp.status_code >= 400:
@@ -463,94 +532,155 @@ def discover_models(provider: str, base_url: str, api_key: str = "") -> dict:
         else:
             raw = data.get("data") if isinstance(data, dict) else (data if isinstance(data, list) else [])
             ids = [m.get("id") for m in (raw or []) if isinstance(m, dict) and m.get("id")]
-        return {"ok": True, "models": sorted(set(ids))[:80], "latency_ms": ms}
+        return {"ok": True, "models": sorted(set(ids))[:80], "latency_ms": ms, "normalized_base_url": url}
     except Exception as exc:                                  # noqa: BLE001
         return {"ok": False, "models": [], "error": f"{type(exc).__name__}: {str(exc)[:160]}"}
 
 
 def _stream_openai_turn(base_url: str, api_key: str, model: str,
                         messages: list[dict], temperature: float = 0.25) -> Generator[dict, None, dict]:
-    """执行单轮 OpenAI 兼容流式调用，实时产出 reasoning / content，返回最终 assistant message + tool_calls。"""
-    endpoint = base_url if base_url.endswith("/chat/completions") else f"{base_url}/chat/completions"
-    headers = {"Content-Type": "application/json"}
+    """执行单轮标准 OpenAI Chat Completions 流式调用（兼容 DeepSeek 官方 chat/reasoner、OpenAI、OpenRouter、Qwen、vLLM、Ollama /v1 等）。
+
+    关键兼容处理：
+      - 自动规范化裸域名 Base URL 为 `<base>/v1/chat/completions`；
+      - 透传 `reasoning_content` / `reasoning` / `<think>` 思考流；
+      - 对多轮工具调用中的思考模型（如 DeepSeek 官方 `deepseek-reasoner`），严格将本轮 `reasoning_content`
+        回填至 assistant 消息，避免第二轮工具回调触发 HTTP 400；
+      - 对不接受自定义 temperature 的推理模型（`o1`/`o3`/`o4`/`deepseek-reasoner`）自动省略 temperature；
+      - 兼容部分网关忽略 `stream=true` 直接返回整包 JSON 的响应。
+    """
+    norm_base = normalize_base_url("openai", base_url)
+    endpoint = f"{norm_base}/chat/completions"
+    headers = {"Content-Type": "application/json", "Accept": "text/event-stream, application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
-    payload = {
+
+    payload: dict[str, Any] = {
         "model": model,
         "messages": messages,
         "tools": OPENAI_TOOLS,
         "tool_choice": "auto",
-        "temperature": float(temperature),
         "stream": True,
     }
-    full_content = []
-    full_reason = []
+    m_low = (model or "").strip().lower()
+    if not (m_low.startswith(("o1", "o3", "o4")) or "deepseek-reasoner" in m_low):
+        payload["temperature"] = float(temperature)
+
+    full_content: list[str] = []
+    full_reason: list[str] = []
     tool_calls_map: dict[int, dict] = {}
     in_think = False
 
-    with httpx.Client(timeout=httpx.Timeout(180.0, connect=20.0)) as client:
+    def _emit_text(txt: str) -> Generator[dict, None, None]:
+        nonlocal in_think
+        if not txt:
+            return
+        if "<think>" in txt:
+            pre_t, rest_t = txt.split("<think>", 1)
+            if pre_t:
+                full_content.append(pre_t)
+                yield {"type": "content", "delta": pre_t}
+            in_think = True
+            txt = rest_t
+        if "</think>" in txt:
+            pre, post = txt.split("</think>", 1)
+            if pre:
+                full_reason.append(pre)
+                yield {"type": "reasoning", "delta": pre}
+            in_think = False
+            txt = post
+        if txt:
+            if in_think:
+                full_reason.append(txt)
+                yield {"type": "reasoning", "delta": txt}
+            else:
+                full_content.append(txt)
+                yield {"type": "content", "delta": txt}
+
+    with httpx.Client(timeout=httpx.Timeout(180.0, connect=20.0), trust_env=not _is_local_url(norm_base)) as client:
         with client.stream("POST", endpoint, headers=headers, json=payload) as resp:
             if resp.status_code >= 400:
-                body = resp.read().decode("utf-8", errors="replace")[:300]
+                body = resp.read().decode("utf-8", errors="replace")[:400]
                 raise RuntimeError(f"上游模型返回 HTTP {resp.status_code}: {body}")
-            for line in resp.iter_lines():
-                if not line or not line.startswith("data:"):
-                    continue
-                raw = line[5:].strip()
-                if raw == "[DONE]":
-                    break
-                try:
-                    chunk = json.loads(raw)
-                except json.JSONDecodeError:
-                    continue
-                choices = chunk.get("choices") or []
-                if not choices:
-                    continue
-                delta = choices[0].get("delta") or {}
 
-                rc = delta.get("reasoning_content") or delta.get("reasoning") or ""
-                if rc:
-                    full_reason.append(rc)
-                    yield {"type": "reasoning", "delta": rc}
+            ctype = (resp.headers.get("content-type") or "").lower()
+            if "application/json" in ctype and "event-stream" not in ctype:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+                choices = data.get("choices") or []
+                if choices:
+                    mobj = choices[0].get("message") or {}
+                    rc = mobj.get("reasoning_content") or mobj.get("reasoning") or ""
+                    if rc:
+                        full_reason.append(rc)
+                        yield {"type": "reasoning", "delta": rc}
+                    for ev in _emit_text(mobj.get("content") or ""):
+                        yield ev
+                    for i, tc in enumerate(mobj.get("tool_calls") or []):
+                        fn = tc.get("function") or {}
+                        args_v = fn.get("arguments")
+                        args_s = args_v if isinstance(args_v, str) else json.dumps(args_v or {}, ensure_ascii=False)
+                        tool_calls_map[i] = {
+                            "id": tc.get("id") or f"call_{i}",
+                            "type": "function",
+                            "function": {"name": fn.get("name") or "", "arguments": args_s or "{}"},
+                        }
+            else:
+                for line in resp.iter_lines():
+                    if not line:
+                        continue
+                    s_line = line.strip()
+                    if not s_line.startswith("data:"):
+                        continue
+                    raw = s_line[5:].strip()
+                    if raw == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(raw)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(chunk, dict) and chunk.get("error"):
+                        err = chunk["error"]
+                        emsg = err.get("message") if isinstance(err, dict) else str(err)
+                        raise RuntimeError(f"上游流式错误: {emsg}")
+                    choices = chunk.get("choices") or []
+                    if not choices:
+                        continue
+                    delta = choices[0].get("delta") or {}
 
-                txt = delta.get("content") or ""
-                if txt:
-                    # 兼容将思考写在 <think>...</think> 里的模型
-                    if "<think>" in txt:
-                        in_think = True
-                        txt = txt.replace("<think>", "")
-                    if "</think>" in txt:
-                        pre, post = txt.split("</think>", 1)
-                        if pre:
-                            full_reason.append(pre)
-                            yield {"type": "reasoning", "delta": pre}
-                        in_think = False
-                        txt = post
-                    if txt:
-                        if in_think:
-                            full_reason.append(txt)
-                            yield {"type": "reasoning", "delta": txt}
-                        else:
-                            full_content.append(txt)
-                            yield {"type": "content", "delta": txt}
+                    rc = delta.get("reasoning_content") or delta.get("reasoning") or ""
+                    if rc:
+                        full_reason.append(rc)
+                        yield {"type": "reasoning", "delta": rc}
 
-                for tc in delta.get("tool_calls") or []:
-                    idx = int(tc.get("index", 0))
-                    entry = tool_calls_map.setdefault(idx, {
-                        "id": tc.get("id") or f"call_{idx}",
-                        "type": "function",
-                        "function": {"name": "", "arguments": ""},
-                    })
-                    if tc.get("id"):
-                        entry["id"] = tc["id"]
-                    fn = tc.get("function") or {}
-                    if fn.get("name"):
-                        entry["function"]["name"] += fn["name"]
-                    if fn.get("arguments"):
-                        entry["function"]["arguments"] += fn["arguments"]
+                    for ev in _emit_text(delta.get("content") or ""):
+                        yield ev
 
-    tcs = [tool_calls_map[i] for i in sorted(tool_calls_map)]
+                    for pos, tc in enumerate(delta.get("tool_calls") or []):
+                        idx = int(tc.get("index", pos))
+                        entry = tool_calls_map.setdefault(idx, {
+                            "id": tc.get("id") or f"call_{idx}",
+                            "type": "function",
+                            "function": {"name": "", "arguments": ""},
+                        })
+                        if tc.get("id"):
+                            entry["id"] = tc["id"]
+                        fn = tc.get("function") or {}
+                        if fn.get("name"):
+                            entry["function"]["name"] += fn["name"]
+                        if fn.get("arguments"):
+                            entry["function"]["arguments"] += fn["arguments"]
+
+    tcs = []
+    for i in sorted(tool_calls_map):
+        tc = tool_calls_map[i]
+        if not (tc["function"]["arguments"] or "").strip():
+            tc["function"]["arguments"] = "{}"
+        tcs.append(tc)
+
     msg: dict[str, Any] = {"role": "assistant", "content": "".join(full_content)}
+    if full_reason:
+        # DeepSeek 官方 deepseek-reasoner 在多轮 tool_calls 中强制要求回传 reasoning_content
+        msg["reasoning_content"] = "".join(full_reason)
     if tcs:
         msg["tool_calls"] = tcs
     return msg
@@ -559,7 +689,8 @@ def _stream_openai_turn(base_url: str, api_key: str, model: str,
 def _stream_ollama_turn(base_url: str, api_key: str, model: str,
                         messages: list[dict], temperature: float = 0.25) -> Generator[dict, None, dict]:
     """执行单轮 Ollama /api/chat 原生流式调用（原生支持 thinking 与 tools）。"""
-    endpoint = base_url if base_url.endswith("/api/chat") else f"{base_url}/api/chat"
+    norm_base = normalize_base_url("ollama", base_url)
+    endpoint = f"{norm_base}/api/chat"
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
@@ -592,7 +723,7 @@ def _stream_ollama_turn(base_url: str, api_key: str, model: str,
     full_content = []
     tcs_out: list[dict] = []
 
-    with httpx.Client(timeout=httpx.Timeout(180.0, connect=20.0)) as client:
+    with httpx.Client(timeout=httpx.Timeout(180.0, connect=20.0), trust_env=not _is_local_url(norm_base)) as client:
         with client.stream("POST", endpoint, headers=headers, json=payload) as resp:
             if resp.status_code >= 400:
                 body = resp.read().decode("utf-8", errors="replace")[:300]
@@ -631,7 +762,7 @@ def _stream_ollama_turn(base_url: str, api_key: str, model: str,
 def stream_agent_chat(
     messages: list[dict],
     *,
-    model: str = "deepseek-v4.1-flash:1017",
+    model: str = "deepseek-chat",
     provider: str = "",
     base_url: str = "",
     api_key: str = "",
@@ -649,8 +780,8 @@ def stream_agent_chat(
     if not url:
         yield _sse({"type": "error", "message": "未配置模型服务地址，请在右侧「任务书与模型设置」抽屉中填写 API Base URL 与 Key。"})
         return
-    if not key and "127.0.0.1" not in url and "localhost" not in url:
-        yield _sse({"type": "error", "message": f"模型 `{model}` 尚未配置 API Key，请在右侧「任务书与模型设置」抽屉中填写后重试。"})
+    if not key and not _is_local_url(url):
+        yield _sse({"type": "error", "message": f"模型 `{model}`（{_url_host(url) or url}）尚未配置 API Key，请在右侧「设置」抽屉中填写对应的 API Key 后重试。"})
         return
 
     conv = [{"role": "system", "content": build_system_prompt(brief, session_id)}]

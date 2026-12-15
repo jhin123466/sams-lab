@@ -193,6 +193,11 @@ class DrawReq(BaseModel):
     smiles_list: list[str] = Field(..., description="要绘制 2D 结构图的 SMILES 列表（最多 6 个）")
 
 
+class Mol3DReq(BaseModel):
+    smiles: str = Field(..., description="要获取 3D 平衡构象的 SMILES")
+    title: Optional[str] = Field(None, description="可选分子显示名")
+
+
 class ScoreReq(DesignBrief):
     smiles_list: list[str] = Field(..., description="要计算 HOMO/偶极/logP/SA/新颖度的 SMILES 列表（最多 6 个）")
 
@@ -230,9 +235,9 @@ class SynthReq(BaseModel):
 
 class ChatStreamReq(BaseModel):
     messages: list[dict] = Field(..., description="对话历史 [{role, content}]")
-    model: str = Field("deepseek-v4.1-flash:1017", description="模型 ID")
-    provider: str = Field("", description="ollama | openai")
-    base_url: str = Field("", description="自定义 API Base URL（可选）")
+    model: str = Field("deepseek-chat", description="模型 ID（默认标准 OpenAI 兼容 deepseek-chat）")
+    provider: str = Field("openai", description="openai（标准兼容协议，默认）| ollama")
+    base_url: str = Field("", description="自定义 API Base URL（可选，支持裸域名自动补 /v1）")
     temperature: float = Field(0.25, ge=0.0, le=1.5, description="采样温度")
     brief: Optional[DesignBrief] = Field(None, description="当前设计任务书")
     session_id: Optional[str] = Field(None, description="当前步进协同会话 ID")
@@ -880,6 +885,53 @@ def draw_molecules(req: DrawReq):
             out.append({"index": i, "core": core, "smiles": smi, "image_url": url})
             imgs.append(f"![#{i} {core}]({url})")
     return {"drawn": len(out), "items": out, "markdown_images": "\n".join(imgs)}
+
+
+@app.post("/tools/mol_3d", summary="获取单个分子的 GFN2-xTB 3D 平衡构象（SDF）供前端交互预览")
+def mol_3d(req: Mol3DReq):
+    """返回 GFN2-xTB 平衡构象（若已缓存则毫秒级返回，未缓存则实时优化约 2s；异常时回退 RDKit ETKDG+MMFF）。"""
+    import io
+    from rdkit.Chem import AllChem
+    import xtb_cache
+
+    smi = (req.smiles or "").strip()
+    m0 = Chem.MolFromSmiles(smi)
+    if m0 is None:
+        return {"error": "INVALID_SMILES"}
+
+    cache_file = xtb_cache.CACHE / f"{xtb_cache.key_of(smi, 42)}.mol"
+    was_cached = cache_file.is_file()
+    mol3d, why = xtb_cache.geom(smi, seed=42)
+    geom_source = "GFN2-xTB"
+    if mol3d is None:
+        mh = Chem.AddHs(m0)
+        params = AllChem.ETKDGv3()
+        params.randomSeed = 42
+        if AllChem.EmbedMolecule(mh, params) != 0:
+            params.useRandomCoords = True
+            if AllChem.EmbedMolecule(mh, params) != 0:
+                return {"error": f"CONFORMER_FAILED: {why}"}
+        try:
+            AllChem.MMFFOptimizeMolecule(mh, maxIters=500)
+        except Exception:                             # noqa: BLE001
+            pass
+        mol3d = mh
+        geom_source = "ETKDG-MMFF"
+
+    title = (req.title or B.core_of(smi) or "SAM").strip()
+    mol3d.SetProp("_Name", title)
+    buf = io.StringIO()
+    w = Chem.SDWriter(buf)
+    w.write(mol3d)
+    w.close()
+    return {
+        "smiles": smi,
+        "title": title,
+        "sdf": buf.getvalue(),
+        "n_atoms": int(mol3d.GetNumAtoms()),
+        "geom_source": geom_source,
+        "cached": bool(was_cached and geom_source == "GFN2-xTB"),
+    }
 
 
 @app.post("/tools/score_smiles", summary="实时评估自定义 SMILES 的统一物理指标")

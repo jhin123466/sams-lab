@@ -30,6 +30,26 @@ export async function discoverModels(params: {
   return res.json()
 }
 
+export interface Mol3DResponse {
+  smiles: string
+  title: string
+  sdf?: string
+  n_atoms?: number
+  geom_source?: string
+  cached?: boolean
+  error?: string
+}
+
+export async function fetchMol3D(smiles: string, title?: string): Promise<Mol3DResponse> {
+  const res = await fetch('/tools/mol_3d', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ smiles, title }),
+  })
+  if (!res.ok) return { smiles, title: title || '', error: `HTTP ${res.status}` }
+  return res.json()
+}
+
 export async function downloadShortlistExport(items: MoleculeItem[], fmt: 'csv' | 'sdf'): Promise<void> {
   const res = await fetch('/tools/export_shortlist', {
     method: 'POST',

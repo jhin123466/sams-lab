@@ -19,9 +19,9 @@ An interactive human-in-the-loop discovery platform for self-assembled monolayer
    - **③ Stepwise Co-Design**: User-selected core from the 19-core DFT benchmark drawer, alkyl chain length (`2C/3C/4C/6C`), substitution mode (`symmetric` / `mono` / `asymmetric`), strict positional scanning (`strict_subs`), cross-round deduplication (`DesignSession`), and curated `Shortlist`.
    - **④ Local Literature Mechanism KB (`search_mechanism_kb`)**: Pure-CPU hybrid RRF retrieval (`char_wb` TF-IDF + chemical-aware vectorized Sparse BM25 + entity/DOI boost) over **440 papers / 2,766 structured mechanisms** (`565 KB` compact corpus, **7.55 ms** median latency, `hit@1 = 0.641`, `hit@5 = 0.922`, `MRR@10 = 0.761`), rendering DOI-linked evidence cards with verbatim quotes and measured/calculated basis badges.
    - **⑤ On-Demand Local Fast DFT (`run_fast_dft` via `skills/pyscf-dft`)**: Native cross-platform PySCF single-point verification (`RI-B3LYP(b3lypg)/def2-SVP @ GFN2-xTB`, ~15–45 s/mol on CPU, `0.0003 eV` diff vs Gaussian 16 on carbazole). Results auto-write into the DFT truth layer and permanently upgrade cards from `代理预测` to **`DFT 真值`**.
-4. **Standalone Modern UI + Flexible LLM Backends**
-   - Single-port React + TypeScript + Tailwind SPA (`http://127.0.0.1:8000`) with streaming reasoning display, energy alignment rulers, 19-core picker, one-click card refinement, multi-thread conversation history, and **CSV / GFN2-xTB 3D SDF** Shortlist export.
-   - Supports any **OpenAI-compatible** endpoint (DeepSeek, OpenRouter, vLLM, etc.) and **Ollama** (local or cloud) with live model discovery.
+4. **Standalone Modern UI + Flexible OpenAI-Compatible & Ollama Backends**
+   - Single-port React + TypeScript + Tailwind SPA (`http://127.0.0.1:8000`) with streaming reasoning display, real-time SSE stage progress indicators, interactive **3Dmol.js** `GFN2-xTB` conformer viewer modal, energy alignment rulers, 19-core picker, one-click card refinement, multi-thread conversation history, and **CSV / GFN2-xTB 3D SDF** Shortlist export.
+   - Standard **OpenAI-compatible** default (`deepseek-chat` / `deepseek-reasoner` at `https://api.deepseek.com/v1` with full `reasoning_content` multi-turn tool-call preservation, OpenAI, OpenRouter, vLLM, DashScope, etc.) plus optional **Ollama** (local or cloud) with live model discovery.
 
 ![Quick Design Cards](docs/assets/03_quick_design_cards.png)
 

@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { AlertTriangle, Check, Copy, Cpu, FlaskConical, Star, Wand2 } from 'lucide-react'
+import { AlertTriangle, Box, Check, Copy, Cpu, FlaskConical, Star, Wand2 } from 'lucide-react'
 import type { MoleculeItem } from '../types'
 import { EnergyAlignmentBar } from './EnergyAlignmentBar'
 
@@ -11,6 +11,7 @@ interface Props {
   onCheckRetro: (smiles: string) => void
   onRefine: (item: MoleculeItem) => void
   onRunFastDft?: (item: MoleculeItem) => void
+  onView3D?: (item: MoleculeItem) => void
 }
 
 const badgeStyle = (state?: string) => {
@@ -41,6 +42,7 @@ export const MoleculeCard: React.FC<Props> = ({
   onCheckRetro,
   onRefine,
   onRunFastDft,
+  onView3D,
 }) => {
   const [copied, setCopied] = useState(false)
 
@@ -222,6 +224,16 @@ export const MoleculeCard: React.FC<Props> = ({
         </button>
 
         <div className="flex items-center gap-1">
+          {onView3D && (
+            <button
+              onClick={() => onView3D(item)}
+              className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-lg bg-white text-slate-600 border border-slate-200 hover:border-[#0B57D0]/50 hover:text-[#0B57D0] transition-colors cursor-pointer"
+              title="打开交互式 GFN2-xTB 3D 构象预览"
+            >
+              <Box className="w-3.5 h-3.5" />
+              3D
+            </button>
+          )}
           {!isDft && onRunFastDft && (
             <button
               onClick={() => onRunFastDft(item)}

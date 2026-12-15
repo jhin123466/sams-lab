@@ -59,7 +59,7 @@ def _register(exact: dict, nostereo: dict, smi: str, entry: dict) -> None:
         return
     exact[c1] = entry
     c0 = _canon(smi, isomeric=False)
-    if c0 and c0 not in nostereo:
+    if c0:
         nostereo[c0] = entry
 
 

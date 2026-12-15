@@ -29,6 +29,7 @@ import {
 import { CorePickerGrid } from './components/CorePickerGrid'
 import { GlassDrawer, type DrawerTab } from './components/GlassDrawer'
 import { MechanismCard } from './components/MechanismCard'
+import { Mol3DModal } from './components/Mol3DModal'
 import { MoleculeCard } from './components/MoleculeCard'
 import { RetroCard } from './components/RetroCard'
 import type {
@@ -115,11 +116,11 @@ export default function App() {
     }
     return [
       {
-        id: 'deepseek-v4.1-flash:1017',
-        label: 'DeepSeek V4.1 Flash (1017)',
-        model: 'deepseek-v4.1-flash:1017',
-        provider: 'ollama',
-        base_url: 'https://ollama.com',
+        id: 'deepseek-chat',
+        label: 'DeepSeek Chat（官方 OpenAI 兼容）',
+        model: 'deepseek-chat',
+        provider: 'openai',
+        base_url: 'https://api.deepseek.com/v1',
         api_key: '',
         temperature: 0.25,
         builtin: true,
@@ -127,7 +128,7 @@ export default function App() {
     ]
   })
   const [activeProfileId, setActiveProfileId] = useState<string>(
-    () => localStorage.getItem('sams_active_profile_v1') || 'deepseek-v4.1-flash:1017',
+    () => localStorage.getItem('sams_active_profile_v1') || 'deepseek-chat',
   )
 
   const [threads, setThreads] = useState<ConversationThread[]>(() => {
@@ -164,6 +165,7 @@ export default function App() {
 
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('cores')
+  const [mol3dTarget, setMol3dTarget] = useState<MoleculeItem | null>(null)
 
   const abortRef = useRef<AbortController | null>(null)
   const bottomRef = useRef<HTMLDivElement | null>(null)
@@ -545,6 +547,7 @@ export default function App() {
                     onCheckRetro={(s) => handleCheckRetroDirect([s])}
                     onRefine={handleRefineMolecule}
                     onRunFastDft={handleRunFastDft}
+                    onView3D={setMol3dTarget}
                   />
                 ))}
               </div>
@@ -566,6 +569,7 @@ export default function App() {
                     onCheckRetro={(s) => handleCheckRetroDirect([s])}
                     onRefine={handleRefineMolecule}
                     onRunFastDft={handleRunFastDft}
+                    onView3D={setMol3dTarget}
                   />
                 ))}
               </div>
@@ -613,6 +617,7 @@ export default function App() {
                 onCheckRetro={(s) => handleCheckRetroDirect([s])}
                 onRefine={handleRefineMolecule}
                 onRunFastDft={handleRunFastDft}
+                onView3D={setMol3dTarget}
               />
             ))}
           </div>
@@ -634,6 +639,7 @@ export default function App() {
               onCheckRetro={(s) => handleCheckRetroDirect([s])}
               onRefine={handleRefineMolecule}
               onRunFastDft={handleRunFastDft}
+              onView3D={setMol3dTarget}
             />
           ))}
         </div>
@@ -658,6 +664,7 @@ export default function App() {
                 onCheckRetro={(s) => handleCheckRetroDirect([s])}
                 onRefine={handleRefineMolecule}
                 onRunFastDft={handleRunFastDft}
+                onView3D={setMol3dTarget}
               />
             ))}
           </div>
@@ -1051,12 +1058,16 @@ export default function App() {
         onLaunchCore={handleLaunchCore}
         onRemoveShortlist={handleRemoveShortlist}
         onBatchRetro={handleCheckRetroDirect}
+        onView3D={setMol3dTarget}
         threads={threads}
         activeThreadId={activeThreadId}
         onSelectThread={handleSelectThread}
         onDeleteThread={handleDeleteThread}
         onNewThread={handleNewChat}
       />
+
+      {/* Interactive 3D Conformer Modal */}
+      <Mol3DModal item={mol3dTarget} onClose={() => setMol3dTarget(null)} />
     </div>
   )
 }
