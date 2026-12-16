@@ -1,7 +1,7 @@
 """chat_runtime.py — 独立前端专用的流式 Agent 对话与多步工具调用引擎。
 
 特性：
-  - 支持任意 OpenAI 兼容接口（DeepSeek / OpenRouter 等）与 Ollama Cloud（/api/chat）；
+  - 支持任意 OpenAI 兼容接口（step-5 / DeepSeek / OpenRouter 等）与 Ollama Cloud（/api/chat）；
   - 原生透传思考过程（reasoning_content / thinking / <think> 标签），以 SSE 事件流实时送达前端；
   - 自动执行最多 4 轮工具调用循环，并把结构化工具结果（分子物理指标卡片、19 核基准表、逆合成审查结果）
     直接作为 `tool_result` 事件推送给前端内联渲染；
@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Any, Generator, Optional
@@ -54,26 +55,42 @@ DEFAULT_MODELS = [
         "tag": "Ollama 云端",
     },
     {
-        "id": "gpt-4o",
-        "label": "OpenAI GPT-4o（官方）",
+        "id": "step-5",
+        "label": "Step-5（OpenAI 兼容）",
         "provider": "openai",
-        "base_url": "https://api.openai.com/v1",
-        "tag": "OpenAI 兼容",
+        "base_url": "https://co.air-outer.com/v1",
+        "tag": "第三方网关",
     },
 ]
 
 
 def _validate_outbound_url(url: str) -> Optional[str]:
-    """基础 SSRF 防护：仅允许 http/https，恒拦云元数据地址，支持可选域名白名单与私网屏蔽开关。"""
+    """SSRF 防护：仅允许 http/https，解析并解包 IPv4-mapped IPv6 与十进制 IP，恒拦云元数据/链路本地地址，支持白名单与私网开关。"""
     import ipaddress
+    import socket
     from urllib.parse import urlparse
 
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return "仅允许合法的 http/https 模型服务地址"
-    host = parsed.hostname.lower()
+    host = parsed.hostname.lower().strip("[]")
     if host in ("169.254.169.254", "169.254.170.2", "metadata.google.internal", "metadata"):
         return f"禁止访问元数据地址: {host}"
+
+    def _unwrap_ip(ip_obj):
+        if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+            return ip_obj.ipv4_mapped
+        return ip_obj
+
+    def _check_ip(ip_obj, block_private: bool) -> Optional[str]:
+        ip = _unwrap_ip(ip_obj)
+        if str(ip) in ("169.254.169.254", "169.254.170.2") or ip.is_link_local:
+            return f"禁止访问元数据/链路本地地址: {host}"
+        if ip.is_unspecified:
+            return f"禁止访问未指定地址: {host}"
+        if block_private and (ip.is_private or ip.is_loopback or ip.is_reserved or ip.is_multicast):
+            return f"当前部署禁止访问内网地址: {host}"
+        return None
 
     allow_env = os.environ.get("SAMS_ALLOWED_LLM_HOSTS", "").strip()
     if allow_env:
@@ -81,14 +98,37 @@ def _validate_outbound_url(url: str) -> Optional[str]:
         if host not in allowed:
             return f"目标域名 {host} 不在 SAMS_ALLOWED_LLM_HOSTS 白名单内"
 
-    if os.environ.get("SAMS_BLOCK_PRIVATE_NET", "").strip().lower() in ("1", "true", "yes"):
-        if host in ("localhost", "::1"):
-            return f"当前部署禁止访问本机回环地址: {host}"
+    block_priv = os.environ.get("SAMS_BLOCK_PRIVATE_NET", "").strip().lower() in ("1", "true", "yes")
+    if block_priv and host in ("localhost", "::1"):
+        return f"当前部署禁止访问本机回环地址: {host}"
+
+    # 拦截十进制整数 IP 绕过（如 http://2852039166 -> 169.254.169.254）及标准 IPv4/IPv6 字面量
+    parsed_ip = None
+    if host.isdigit():
         try:
-            ip = ipaddress.ip_address(host)
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
-                return f"当前部署禁止访问内网地址: {host}"
+            parsed_ip = ipaddress.IPv4Address(int(host))
         except ValueError:
+            return f"非法数字 IP 地址: {host}"
+    else:
+        try:
+            parsed_ip = ipaddress.ip_address(host)
+        except ValueError:
+            parsed_ip = None
+
+    if parsed_ip is not None:
+        err = _check_ip(parsed_ip, block_priv)
+        if err:
+            return err
+    else:
+        # 对域名做 DNS 预解析，拦截解析到 169.254.x.x 或（在禁私网模式下）解析到内网的域名
+        try:
+            infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
+            for info in infos:
+                addr = info[4][0]
+                err = _check_ip(ipaddress.ip_address(addr), block_priv)
+                if err:
+                    return err
+        except OSError:
             pass
     return None
 
@@ -203,16 +243,17 @@ def build_system_prompt(brief: dict, session_id: Optional[str] = None) -> str:
         "1. **快速设计 (`quick_design`)**：按当前 DesignBrief 检索 269 只读文献库（统一自算缓存）与 821 DFT 库。\n"
         "2. **完整探索 (`explore_sams`)**：按当前 DesignBrief 在多类母核空间批量探索最优候选。\n"
         "3. **步进协同 (`list_core_benchmarks` → `stepwise_design`)**：核的选择必须由用户自己拍板，绝不代选。"
-        "用户刚启动步进设计且尚未选核时，直接调用 `list_core_benchmarks`（前端会自动渲染 19 核真 DFT 交互式选核表），请用户选母核、链长与取代模式（`symmetric`/`mono`/`asymmetric`）；"
+        "用户刚启动步进设计且尚未选核时，直接调用 `list_core_benchmarks`（前端会自动渲染主要骨架真 DFT 交互式选核表），请用户选骨架、链长与取代模式（`symmetric`/`mono`/`asymmetric`）；"
         "选定后再调用 `stepwise_design` 生成小批量候选。\n\n"
         "## 口径边界与科研纪律（极其重要）\n"
-        "1. **真 DFT vs 代理预测分界**：19 个母核表、821 DFT 库及已算完的文献分子一律使用统一 `B3LYP/def2-SVP` 真 DFT 指标（`metric_source=dft_B3LYP_def2SVP`）；只有未命中真 DFT 库的新生成分子才使用代理模型预测（`metric_source=surrogate_pred`），回答时务必说明哪些是真 DFT、哪些是代理预测。\n"
+        "1. **真 DFT vs 代理预测分界**：主要骨架基准表、821 DFT 库及已算完的文献分子一律使用统一 `B3LYP/def2-SVP` 真 DFT 指标（`metric_source=dft_B3LYP_def2SVP`）；只有未命中真 DFT 库的新生成分子才使用代理模型预测（`metric_source=surrogate_pred`），回答时务必说明哪些是真 DFT、哪些是代理预测。\n"
         "2. **440 篇文献机理证据库（`search_mechanism_kb`）**：当用户询问「为什么某母核/取代基/锚定基有效、界面钝化/浸润性/抗聚集/失效机理、某分子或 DOI 文献结论」或在选核/方案对比需要文献机理支撑时，主动调用 `search_mechanism_kb` 毫秒级检索 2,766 条机理。引用时务必标注 `[paper_id | DOI]` 与依据类型（本工作实测 / 本工作计算 / 作者推导 / 作者声称），保留 `may/likely` 推测强度，且绝不把文献中的杂口径能级用于本系统排序。\n"
-        "3. **前端会自动把你调用工具返回的分子、结构图、口径徽章、红绿达标状态、19 核表和机理证据卡片渲染为交互组件**——因此你无需手写冗长 Markdown 图片链接或把原始 JSON 抄一遍，只需聚焦：**化学结构-性质机理分析、各候选优缺点对比、明确的下一步建议**。\n"
+        "3. **前端会自动把你调用工具返回的分子、结构图、口径徽章、红绿达标状态、主要骨架表和机理证据卡片渲染为交互组件**——因此你无需手写冗长 Markdown 图片链接或把原始 JSON 抄一遍，只需聚焦：**化学结构-性质机理分析、各候选优缺点对比、明确的下一步建议**。\n"
         "4. **严禁输出黑盒 `fitness` 小数分、`weakest`、`pool_size` 或内部调度 ID**；只讨论透明的物理与合成硬指标（HOMO、偶极矩 D、logP、SA、文献相似度、OOD 警示）。\n"
         f"5. {ref_kb.CALIBRATION_DISCLAIMER}\n"
-        "6. **本机快速真 DFT 验真（`run_fast_dft`）**：当用户要求「用 DFT/PySCF 算一下、验真这个分子的真实 HOMO/LUMO/偶极」或对高偏差 OOD / Shortlist 终选分子做单点校验时，直接调用 `run_fast_dft`（默认 `mode=fast` 即 `RI-B3LYP/def2-SVP @ GFN2-xTB`，约 15–45 秒/个，算完自动入真值库并升级为绿色 `DFT 真值` 卡片）；做合成可行性评估时结合 `check_synthesizability` 返回的 `SA`、`risk_flags`、`retrosynthesis_hints` 与显式分子图拓扑（`topology_graph`）直接给出简洁的 2–4 步偶联路线推断，不要提及底层编码工具名。\n"
-        "7. 用专业、简洁的中文回复，重点突出、避免空话。"
+        "6. **本机快速真 DFT 验真（`run_fast_dft`）**：当用户要求「用 DFT/PySCF 算一下、验真这个分子的真实 HOMO/LUMO/偶极」或对高偏差 OOD / Shortlist 终选分子做单点校验时，直接调用 `run_fast_dft`（默认 `mode=fast` 即 `RI-B3LYP/def2-SVP @ GFN2-xTB`，约 15–45 秒/个，算完自动入真值库并升级为绿色 `DFT 真值` 卡片）；做合成可行性评估时结合 `check_synthesizability` 返回的 `SA`、`risk_flags`、`retrosynthesis_hints` 与结构化断键摘要（`disconnection_summary`）直接给出简洁的 2–4 步偶联路线推断，不要提及底层编码工具名。\n"
+        "7. **分子 → 器件多尺度物理预测（`predict_device_pv`）**：当用户想把候选或实测 SAM 分子落到器件层面（预测/对比 `Voc / Jsc / FF / PCE`、评估空穴势垒 `Φ_b` 与串联接触电阻 `R_ct`、跑 1D PDD 偏微分方程器件仿真、或用同实验室 ≥3 个实测 SAM 做 3 参数留一法标定）时，调用 `predict_device_pv`。务必区分衬底体系：`ITO`（裸导电玻璃）vs `ITO/NiOx`（连续 p 型 NiOx 缓冲层会大幅压缩浅 HOMO 的 `Voc` 损失）；解读结果时严格保持科研诚实——零拟合输出反映能级/势垒/隧穿驱动的物理相对趋势（46 篇盲测 `NO_BENCH ΔVoc AUC=0.731`），绝不吹成黑盒绝对 PCE 预测，并结合三个独立诊断徽章（`Area_mol` 防团聚位阻、`ESP_min_top` 顶面路易斯碱钝化、`ΔG_H2O/HA` 润湿性）联合分析（尤其在 `ITO/NiOx` 上扭转大位阻 + 顶面钝化常带来额外 `+10–15 mV` 实测增益）。\n"
+        "8. 用专业、简洁的中文回复，重点突出、避免空话。"
     )
 
 
@@ -221,7 +262,7 @@ OPENAI_TOOLS = [
         "type": "function",
         "function": {
             "name": "list_core_benchmarks",
-            "description": "获取全部 19 个可用母核（含平面并环、折角异构与非平面抗聚集核）的统一 B3LYP/def2-SVP 真 DFT 基准 HOMO/LUMO/偶极表与缩略图，供用户在步进设计中自主选核。",
+            "description": "获取全部主要骨架（含平面并环、折角异构与非平面抗聚集骨架）的统一 B3LYP/def2-SVP 真 DFT 基准 HOMO/LUMO/偶极表与缩略图，供用户在步进设计中自主选骨架。",
             "parameters": {"type": "object", "properties": {}},
         },
     },
@@ -280,7 +321,7 @@ OPENAI_TOOLS = [
                     "session_id": {"type": "string", "description": "续接当前会话 ID，实现跨轮去重"},
                     "core": {"type": "string", "description": "母核名，如 carbazole、dibenzocarbazole、asym_dibenzocarbazole、spiro_acridine"},
                     "chain_carbons": {"type": "integer", "default": 4},
-                    "anchor": {"type": "string", "enum": ["phosphonic", "carboxylic"], "default": "phosphonic"},
+                    "anchor": {"type": "string", "enum": ["phosphonic", "carboxylic", "any"], "default": "phosphonic"},
                     "substitution_mode": {"type": "string", "enum": ["symmetric", "mono", "asymmetric"], "default": "symmetric"},
                     "preferred_subs": {"type": "array", "items": {"type": "string"}, "description": "指定取代基列表，如 ['Cl'] 或 ['F']；当用户说「只换位置/扫位点、不换取代基」时务必传入目标取代基并设 strict_subs=true"},
                     "strict_subs": {"type": "boolean", "default": True, "description": "严格锁定 preferred_subs 不混入其他取代基（默认 true）"},
@@ -396,6 +437,42 @@ OPENAI_TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "predict_device_pv",
+            "description": "分子→器件多尺度物理引擎（1B 纯 Python 1D Scharfetter-Gummel PDD 偏微分方程）：输入最多 10 个 SAM SMILES 及钙钛矿 (Eg, VBM) 与衬底 (ITO / ITO/NiOx / FTO)，输出 Voc/Jsc/FF/PCE、空穴势垒 Φ_b/R_ct 与 3 项独立诊断徽章（Area 位阻、ESP_top 顶面钝化、ΔG_H2O 润湿性）；支持传入同实验室 ≥3 个实测分子做 3 参数留一法标定。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "smiles_list": {"type": "array", "items": {"type": "string"}, "description": "要评估器件表现的 SAM SMILES 列表（最多 10 个）"},
+                    "names": {"type": "array", "items": {"type": "string"}, "description": "可选分子简称列表，与 smiles_list 一一对应"},
+                    "eg_eV": {"type": "number", "default": 1.55, "description": "钙钛矿带隙 Eg (eV)，如 1.53 / 1.55 / 1.68"},
+                    "perovskite_vbm": {"type": "number", "description": "钙钛矿价带顶 VBM (eV)，如 -5.63 / -5.68"},
+                    "substrate": {"type": "string", "enum": ["ITO", "ITO/NiOx", "FTO"], "default": "ITO", "description": "衬底体系：ITO（默认）| ITO/NiOx（带 NiOx 缓冲层）| FTO"},
+                    "phi_cath_eV": {"type": "number", "default": 4.20, "description": "电子传输层/阴极功函 (eV)，如 C60 约 4.24"},
+                    "control_jsc": {"type": "number", "description": "可选同实验室 Control 实测 Jsc (mA/cm²)，用于光学 f_eqe 对齐"},
+                    "calibration_data": {
+                        "type": "array",
+                        "description": "可选同实验室 >=3 个已测 SAM 数据用于 3 参数标定+LOSO",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "smiles": {"type": "string"},
+                                "name": {"type": "string"},
+                                "Voc_V": {"type": "number"},
+                                "FF_pct": {"type": "number"},
+                                "Jsc_mA_cm2": {"type": "number"},
+                                "PCE_pct": {"type": "number"},
+                            },
+                            "required": ["smiles", "Voc_V", "FF_pct"],
+                        },
+                    },
+                },
+                "required": ["smiles_list"],
+            },
+        },
+    },
 ]
 
 
@@ -441,6 +518,9 @@ def _execute_local_tool(name: str, args: dict, brief: dict, session_id: Optional
     if name == "run_fast_dft":
         req = srv.FastDFTReq(**{**merged_brief, **a})
         return srv._run_fast_dft_impl(req, on_progress=on_progress)
+    if name == "predict_device_pv":
+        req = srv.DevicePVReq(**{**merged_brief, **a})
+        return srv._predict_device_pv_impl(req, on_progress=on_progress)
     return {"error": f"未知工具: {name}"}
 
 
@@ -498,6 +578,59 @@ def _compact_for_llm(name: str, data: dict) -> str:
         d["scored"] = [_compact_mol(x) for x in (d.get("scored") or [])[:6]]
     elif name == "run_fast_dft":
         d["items"] = [_compact_mol(x) for x in (d.get("items") or [])[:3]]
+    elif name == "predict_device_pv":
+        raw_items = sorted(
+            (d.get("items") or []),
+            key=lambda x: (1 if x.get("error") else 0, int(x.get("rank") or 999)),
+        )
+        compact_items = []
+        for it in raw_items[:10]:
+            if it.get("error"):
+                compact_items.append({"name": it.get("name"), "error": it.get("error")})
+                continue
+            dev = it.get("device") or {}
+            ifc = it.get("interface") or {}
+            dg = it.get("diagnostics") or {}
+            row = {
+                "rank": it.get("rank"),
+                "name": it.get("name"),
+                "src": it.get("metric_source"),
+                "Voc": dev.get("Voc_V"),
+                "Jsc": dev.get("Jsc_mA_cm2"),
+                "FF": dev.get("FF_pct"),
+                "PCE": dev.get("PCE_pct"),
+                "HOMO_s": ifc.get("HOMO_solid_eV"),
+                "Phi_b": ifc.get("Phi_b_eV"),
+                "R_ct": ifc.get("R_contact_ohm_cm2"),
+                "mu_par": ifc.get("mu_head_par_D"),
+                "Area": dg.get("area_mol_A2"),
+                "ESP_top": dg.get("esp_min_top_kcal"),
+                "dG_H2O": dg.get("dg_h2o_per_ha"),
+                "warns": (it.get("warnings") or [])[:2],
+            }
+            compact_items.append(row)
+        d["items"] = compact_items
+        if isinstance(d.get("calibration"), dict) and "loso_predictions" in d["calibration"]:
+            d["calibration"] = {k: v for k, v in d["calibration"].items() if k != "loso_predictions"}
+    elif name == "search_ref_kb":
+        d["matches"] = [
+            {
+                "name": m.get("name"),
+                "backbone": m.get("backbone"),
+                "anchor": m.get("anchor"),
+                "n_devices": m.get("n_devices"),
+                "pce_median": m.get("pce_median"),
+                "pce_best": m.get("pce_best"),
+                "above_sq": bool(m.get("above_sq_limit")),
+                "HOMO_eV": m.get("HOMO_eV"),
+                "dipole_D": m.get("dipole_D"),
+                "SA": m.get("SA"),
+                "logP": m.get("logP"),
+                "src": m.get("metric_source"),
+                "smiles": m.get("smiles"),
+            }
+            for m in (d.get("matches") or [])[:8]
+        ]
     elif name == "check_synthesizability":
         d["items"] = [
             {
@@ -624,7 +757,9 @@ def discover_models(provider: str, base_url: str, api_key: str = "") -> dict:
         if prov == "ollama":
             key = os.environ.get("OLLAMA_API_KEY", "").strip()
         else:
-            if "deepseek" in host:
+            if "intern-ai" in host:
+                key = os.environ.get("INTERN_API_KEY", "").strip()
+            elif "deepseek" in host:
                 key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
             key = key or (os.environ.get("SAMS_API_KEY") or os.environ.get("OPENAI_API_KEY") or "").strip()
     if not key:
@@ -841,8 +976,9 @@ def _stream_ollama_turn(base_url: str, api_key: str, model: str,
     }
     if enable_tools:
         payload["tools"] = OPENAI_TOOLS
-    full_content = []
+    full_content: list[str] = []
     tcs_out: list[dict] = []
+    splitter = _ThinkTagSplitter()
 
     with httpx.Client(timeout=httpx.Timeout(180.0, connect=20.0), trust_env=not _is_local_url(norm_base)) as client:
         with client.stream("POST", endpoint, headers=headers, json=payload) as resp:
@@ -862,8 +998,12 @@ def _stream_ollama_turn(base_url: str, api_key: str, model: str,
                     yield {"type": "reasoning", "delta": th}
                 txt = m.get("content") or ""
                 if txt:
-                    full_content.append(txt)
-                    yield {"type": "content", "delta": txt}
+                    for kind, seg in splitter.feed(txt):
+                        if kind == "reasoning":
+                            yield {"type": "reasoning", "delta": seg}
+                        else:
+                            full_content.append(seg)
+                            yield {"type": "content", "delta": seg}
                 for tc in m.get("tool_calls") or []:
                     fn = tc.get("function") or {}
                     args = fn.get("arguments")
@@ -873,6 +1013,13 @@ def _stream_ollama_turn(base_url: str, api_key: str, model: str,
                         "type": "function",
                         "function": {"name": fn.get("name", ""), "arguments": args_str},
                     })
+
+    for kind, seg in splitter.flush():
+        if kind == "reasoning":
+            yield {"type": "reasoning", "delta": seg}
+        else:
+            full_content.append(seg)
+            yield {"type": "content", "delta": seg}
 
     msg: dict[str, Any] = {"role": "assistant", "content": "".join(full_content)}
     if tcs_out:
@@ -940,12 +1087,27 @@ def stream_agent_chat(
                 fn = tc.get("function") or {}
                 tname = fn.get("name", "")
                 raw_args = fn.get("arguments") or "{}"
+                args_error = None
                 try:
                     parsed_args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
-                except json.JSONDecodeError:
+                    if not isinstance(parsed_args, dict):
+                        args_error = "工具参数必须为 JSON 对象"
+                        parsed_args = {}
+                except json.JSONDecodeError as je:
+                    args_error = f"工具参数 JSON 解析失败（{je.msg}），请修正参数 JSON 后重新调用"
                     parsed_args = {}
 
                 yield _sse({"type": "tool_start", "name": tname, "args": parsed_args})
+                if args_error:
+                    result = {"error": args_error}
+                    yield _sse({"type": "tool_result", "name": tname, "data": result})
+                    conv.append({
+                        "role": "tool",
+                        "tool_call_id": tc.get("id", "call_0"),
+                        "name": tname,
+                        "content": json.dumps(result, ensure_ascii=False),
+                    })
+                    continue
                 import queue as _q
                 import threading as _th
 

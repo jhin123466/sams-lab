@@ -38,14 +38,15 @@ def key_of(smiles: str, seed: int = 42) -> str:
 def _save_dip(dip_path: Path, info: dict) -> None:
     import json
     import os
+    import uuid
 
     CACHE.mkdir(parents=True, exist_ok=True)
+    tmp = dip_path.with_suffix(f".{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
     try:
-        tmp = dip_path.with_suffix(f".{os.getpid()}.{id(info)}.tmp")
         tmp.write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, dip_path)
     except Exception:                                  # noqa: BLE001
-        pass
+        tmp.unlink(missing_ok=True)
 
 
 def _load_dip(dip_path: Path):
@@ -74,11 +75,12 @@ def _extract_dip_from_mol(mol):
         return None
 
 
-def geom_and_dipole(smiles: str, seed: int = 42, use_cache: bool = True):
+def geom_and_dipole(smiles: str, seed: int = 42, use_cache: bool = True, need_dipole: bool = True):
     """SMILES -> (Mol | None, dip_info | None, reason | None)。
 
     dip_info = {'vec_D': [vx, vy, vz], 'tot_D': float, 'axial_cos': float}。
-    已有 .mol 缓存但缺 .dip.json 时，自动跑 0.2s 的 xtb --scc 补齐偶极矢量，不重跑几何优化。
+    当 need_dipole=False 时（如仅需 3D 构象做 MACE 偶极/PySCF/3D 预览），命中 .mol 后直接返回，
+    避免为已弃用的 axial_cos 重复启动 xtb --scc 子进程。
     """
     from rdkit import Chem, RDLogger
 
@@ -96,7 +98,7 @@ def geom_and_dipole(smiles: str, seed: int = 42, use_cache: bool = True):
                                        removeHs=False, sanitize=True)
             if mol is not None and mol.GetNumConformers():
                 dip = _load_dip(dp)
-                if dip is None:
+                if need_dipole and dip is None:
                     dip, _ = xtb_dipole_vector(mol)
                     if dip is not None:
                         _save_dip(dp, dip)
@@ -108,13 +110,14 @@ def geom_and_dipole(smiles: str, seed: int = 42, use_cache: bool = True):
     if mol is None:
         return None, None, why
     CACHE.mkdir(parents=True, exist_ok=True)
+    import os
+    import uuid
+    tmp = p.with_suffix(f".{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
     try:
-        import os
-        tmp = p.with_suffix(f".{os.getpid()}.{id(mol)}.tmp")
         tmp.write_text(Chem.MolToMolBlock(mol), encoding="utf-8")
         os.replace(tmp, p)
     except Exception:                                  # noqa: BLE001
-        pass
+        tmp.unlink(missing_ok=True)
 
     dip = _extract_dip_from_mol(mol)
     if dip is not None and dip.get("axial_cos") is None and dip.get("vec_D"):
@@ -126,7 +129,7 @@ def geom_and_dipole(smiles: str, seed: int = 42, use_cache: bool = True):
 
 def geom(smiles: str, seed: int = 42, use_cache: bool = True):
     """SMILES -> (带显式氢 + xTB 几何的 Mol | None, reason | None)。"""
-    mol, _, why = geom_and_dipole(smiles, seed=seed, use_cache=use_cache)
+    mol, _, why = geom_and_dipole(smiles, seed=seed, use_cache=use_cache, need_dipole=False)
     return mol, why
 
 

@@ -90,7 +90,10 @@ def _embed_like_verify(mol_or_smiles, seed: int = 42, mmff_iters: int = 800):
         p.useRandomCoords = True
         if AllChem.EmbedMolecule(m, p) != 0:
             return None, "EMBED_FAILED"
-    AllChem.MMFFOptimizeMolecule(m, maxIters=mmff_iters)
+    try:
+        AllChem.MMFFOptimizeMolecule(m, maxIters=mmff_iters)
+    except Exception:                                     # noqa: BLE001 - MMFF 缺参数就保留 ETKDG 几何
+        pass
     if m.GetNumConformers() == 0:
         return None, "NO_CONFORMER"
     return m, None
@@ -188,10 +191,12 @@ def xtb_dipole_vector(mol: Chem.Mol, gfn: int = 2, timeout: int = 120) -> Tuple[
     with tempfile.TemporaryDirectory(prefix="xtb_scc_") as td:
         work = Path(td)
         (work / "mol.xyz").write_text(Chem.MolToXYZBlock(mol), encoding="utf-8")
+        q_charge = int(Chem.GetFormalCharge(mol))
+        cmd = [exe, "mol.xyz", "--scc", "--gfn", str(gfn)]
+        if q_charge != 0:
+            cmd += ["--chrg", str(q_charge)]
         try:
-            proc = subprocess.run(
-                [exe, "mol.xyz", "--scc", "--gfn", str(gfn)],
-                cwd=str(work), capture_output=True, timeout=timeout)
+            proc = subprocess.run(cmd, cwd=str(work), capture_output=True, timeout=timeout)
         except subprocess.TimeoutExpired:
             return None, "XTB_TIMEOUT"
         stdout = (proc.stdout or b"").decode("utf-8", errors="replace")
@@ -211,6 +216,8 @@ def xtb_conformer(mol_or_smiles, seed: int = 42, gfn: int = 2, timeout: int = 90
     built, why = _embed_like_verify(mol_or_smiles, seed=seed)
     if built is None:
         return None, why
+    if max_atoms and built.GetNumAtoms() > max_atoms:
+        return None, "TOO_MANY_ATOMS"
     exe = _xtb_bin()
     if not exe:
         return None, "XTB_UNAVAILABLE"
@@ -218,10 +225,12 @@ def xtb_conformer(mol_or_smiles, seed: int = 42, gfn: int = 2, timeout: int = 90
     with tempfile.TemporaryDirectory(prefix="xtb_") as td:
         work = Path(td)
         (work / "mol.xyz").write_text(Chem.MolToXYZBlock(built), encoding="utf-8")
+        q_charge = int(Chem.GetFormalCharge(built))
+        cmd = [exe, "mol.xyz", "--opt", "--gfn", str(gfn)]
+        if q_charge != 0:
+            cmd += ["--chrg", str(q_charge)]
         try:
-            proc = subprocess.run(
-                [exe, "mol.xyz", "--opt", "--gfn", str(gfn)],
-                cwd=str(work), capture_output=True, timeout=timeout)
+            proc = subprocess.run(cmd, cwd=str(work), capture_output=True, timeout=timeout)
         except subprocess.TimeoutExpired:
             return None, "XTB_TIMEOUT"
         stdout = (proc.stdout or b"").decode("utf-8", errors="replace")

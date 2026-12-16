@@ -147,8 +147,8 @@ def test_ledger_atomic_lock() -> None:
 
 def test_homo_cal_and_ft_head() -> None:
     try:
-        import remote_exec
-        assert remote_exec.DEFAULT_FT_HEAD == "tm_homo_ft_head_821.pt"
+        import liu_exec
+        assert liu_exec.DEFAULT_FT_HEAD == "tm_homo_ft_head_821.pt"
     except ImportError:
         pass
     tab = homo_cal.load_table()
@@ -595,6 +595,125 @@ def test_review_p0_p1_p2_fixes() -> None:
     print("13. Review 全项修复（split_core/硬规则/SQ/合法JSON/ThinkSplitter/OpenAPI/SSRF/Unpin）: PASS")
 
 
+def test_review_v36_deep_audit_fixes() -> None:
+    """回归验证 v3.6 深度代码审查的全部核心修复。"""
+    import agent_core as AC
+    import agent_server as SRV
+    import chat_runtime as CHAT
+    import core_registry as CR
+    import design_session as DS
+    import dft_ledger
+    import homo_cal
+    import janus_generate as JG
+    from janusfc.fixedcore import FixedCoreSpace
+
+    CR.register_cores()
+
+    # 1. core_registry [13CH3] 链排序：4C/2C/3C 必须排在 6C/5C 前面
+    seeds = [ln.strip() for p in JG.DEFAULT_SEEDS for ln in Path(p).read_text(encoding="utf-8-sig").splitlines() if ln.strip()]
+    sp = FixedCoreSpace.from_seeds(seeds)
+    assert sp.chains[0] == "[13CH3]CCCCP(=O)(O)O", f"4C should be first, got {sp.chains[:4]}"
+    assert sp.chains[1] == "[13CH3]CCP(=O)(O)O", f"2C should be second, got {sp.chains[:4]}"
+
+    # 2. check_synthesizability 在规范 SMILES (O=P(O)(O)...) 上精确命中锚定线索 + instruction 同步 disconnection_summary
+    syn = SRV.check_synthesizability(SRV.SynthReq(smiles_list=["O=P(O)(O)CCCCn1c2ccccc2c2ccccc21", "O=C(O)CCCCn1c2ccccc2c2ccccc21"]))
+    assert any("TMSBr" in h for h in syn["items"][0]["retrosynthesis_hints"]), syn["items"][0]["retrosynthesis_hints"]
+    assert any("水解" in h for h in syn["items"][1]["retrosynthesis_hints"]), syn["items"][1]["retrosynthesis_hints"]
+    assert "disconnection_summary" in syn["instruction"]
+
+    # 3. score.py: TZVP 真 DFT 不被误标 OOD + Tier 1 单项为 0 不塌缩并列
+    g = S.load_goal(H / "goal_start.json")
+    f_tzvp = S.factors({
+        "smiles": "O=P(O)(O)CCCCn1c2ccc(C(F)(F)F)cc2c2cc(C(F)(F)F)ccc21",
+        "HOMO_eV": -6.1, "dipole_xtb_D": 3.0, "SA": 2.0, "logP": 3.5,
+        "site": "3/6", "subs_named": "CF3,CF3", "metric_source": "dft_B3LYP_def2TZVP",
+    }, g)
+    assert f_tzvp["homo_ood"] is False
+
+    f_awful = S.factors({"smiles": "A", "HOMO_eV": -5.60, "dipole_xtb_D": 0.1, "logP": 9.0, "SA": 6.5, "sim_max": 0.99, "metric_source": "dft_B3LYP_def2SVP"}, g)
+    f_mild = S.factors({"smiles": "B", "HOMO_eV": -5.60, "dipole_xtb_D": 3.0, "logP": 6.6, "SA": 1.8, "sim_max": 0.5, "metric_source": "dft_B3LYP_def2SVP"}, g)
+    assert f_mild["fitness"] > f_awful["fitness"] + 0.10, (f_mild["fitness"], f_awful["fitness"])
+
+    # 4. homo_cal 非对称取代基全量 OOD 检出
+    assert homo_cal.lookup("3/6", "Me,SO2Me")["ood"] is True
+    assert homo_cal.lookup("3/6", "SO2Me,Me")["ood"] is True
+
+    # 5. dft_ledger 兼容 dft_dipole_D 键名
+    tmp_dir = Path(tempfile.mkdtemp(prefix="sams_v36_"))
+    try:
+        old_led, old_lock = dft_ledger.LEDGER, dft_ledger.LOCK
+        dft_ledger.LEDGER = tmp_dir / "led.csv"
+        dft_ledger.LOCK = tmp_dir / "led.csv.lock"
+        try:
+            n_add = dft_ledger.append([{"smiles": "CCO", "dft": -5.6, "ft": -5.5, "delta": -0.1, "dft_dipole_D": 2.75}], campaign="test", round_id="r1")
+            assert n_add == 1
+            rows_led = dft_ledger._read()
+            assert rows_led[0]["dft_dipole_D"] == "2.75"
+        finally:
+            dft_ledger.LEDGER, dft_ledger.LOCK = old_led, old_lock
+
+        # 6. design_session: pin 清除 reject + 原子 mutate_session
+        s0 = DS.load_or_create("s_v36", {}, {}, base_dir=tmp_dir)
+        DS.save_session(s0, base_dir=tmp_dir)
+        smi_p = "O=P(O)(O)CCCCn1c2ccccc2c2ccccc21"
+        DS.mutate_session("s_v36", lambda s: DS.apply_feedback(s, reject_smiles=[smi_p]), base_dir=tmp_dir)
+        s1 = DS.mutate_session("s_v36", lambda s: DS.apply_feedback(s, pin_smiles=[smi_p]), base_dir=tmp_dir)
+        assert s1 is not None and len(s1["shortlist"]) == 1 and smi_p not in s1["rejected_smiles"]
+
+        # 7. _pack_top_molecules 覆写真 DFT 后按真实口径重排
+        cid_tmp = f"_test_v36_{tmp_dir.name}"
+        bdir = SRV.BOARDS_DIR / cid_tmp
+        try:
+            bp = bdir / "board.json"
+            bobj = B.new(g, cid=cid_tmp)
+            B.save(bobj, bp)
+            # 2PACz 真 DFT HOMO=-5.673 (相对 VBM=-5.65 是 barrier_risk)，假装代理分虚高 0.99；
+            # 另一新分子 HOMO=-5.60（命中窗口）代理分 0.85；覆写真 DFT 重排后后者必须排 #1
+            B.write_pool(bp, [
+                {"smiles": "O=P(O)(O)CCn1c2ccccc2c2ccccc21", "HOMO_eV": -5.60, "dipole_xtb_D": 3.0, "SA": 1.8, "logP": 3.0, "fitness": 0.99},
+                {"smiles": "Fc1ccc2c(c1)c1cc(F)ccc1n2CCCCCP(=O)(O)O", "HOMO_eV": -5.60, "dipole_xtb_D": 3.0, "SA": 1.9, "logP": 3.5, "fitness": 0.85},
+            ])
+            packed = SRV._pack_top_molecules(cid_tmp, top_n=2, goal=g)
+            assert packed["top_molecules"][0]["smiles"] == "Fc1ccc2c(c1)c1cc(F)ccc1n2CCCCCP(=O)(O)O", packed["top_molecules"]
+            assert packed["top_molecules"][1]["metric_source"] == "dft_B3LYP_def2SVP"
+        finally:
+            shutil.rmtree(bdir, ignore_errors=True)
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    # 8. SSRF 拦截 IPv4-mapped IPv6、十进制 IP 与 0.0.0.0；允许 127.0.0.1（未开启私网禁用时）
+    assert CHAT._validate_outbound_url("http://[::ffff:169.254.169.254]/latest") is not None
+    assert CHAT._validate_outbound_url("http://2852039166/latest") is not None
+    assert CHAT._validate_outbound_url("http://0.0.0.0:8000") is not None
+    assert CHAT._validate_outbound_url("http://127.0.0.1:11434/v1") is None
+
+    # 9. predict_device_pv 裁剪必须优先保留 rank 1..N（绝不删掉 #1）+ search_ref_kb 含叠层/口径字段
+    fake_dev = {
+        "substrate": "ITO", "solver": "pdd", "eg_eV": 1.55, "pvsk_vbm_eV": -5.65,
+        "items": [
+            {"rank": 10 - i, "name": f"MOL_{i}_" + "X" * 60, "metric_source": "dft_B3LYP_def2SVP",
+             "device": {"Voc_V": 1.1, "Jsc_mA_cm2": 24.0, "FF_pct": 80.0, "PCE_pct": 20.0 + i},
+             "interface": {"HOMO_solid_eV": -5.5, "Phi_b_eV": 0.0, "R_contact_ohm_cm2": 0.1, "mu_head_par_D": -2.0},
+             "diagnostics": {"area_mol_A2": 50.0, "esp_min_top_kcal": -6.0, "dg_h2o_per_ha": -0.15},
+             "warnings": ["W" * 100, "W" * 100]}
+            for i in range(10)
+        ],
+    }
+    comp_dev = json.loads(CHAT._compact_for_llm("predict_device_pv", fake_dev))
+    kept_ranks = [x["rank"] for x in comp_dev["items"]]
+    assert kept_ranks[0] == 1 and kept_ranks == sorted(kept_ranks), kept_ranks
+
+    kb_res, _ = AC._tool_search_ref_kb(query="4PADCB", top_k=3)
+    assert kb_res["matches"] and "above_sq_limit" in kb_res["matches"][0] and "metric_source" in kb_res["matches"][0]
+    comp_kb = json.loads(CHAT._compact_for_llm("search_ref_kb", kb_res))
+    assert "matches" in comp_kb and "above_sq" in comp_kb["matches"][0]
+
+    # 10. board.core_of 对扩展母核在清缓存后能自动识别
+    B.clear_core_cache()
+    assert B.core_of("O=P(O)(O)CCN1c2ccccc2Sc2ccccc12") == "phenothiazine"
+    print("14. v3.6 深度代码审查全项回归（链排序/SMARTS/TZVP/非对称OOD/台账偶极/DFT重排/SSRF/Rank保序）: PASS")
+
+
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -611,4 +730,5 @@ if __name__ == "__main__":
     test_route2_funnel_and_llm_budget()
     test_openai_deepseek_compat_and_mol3d()
     test_review_p0_p1_p2_fixes()
+    test_review_v36_deep_audit_fixes()
     print("\nALL PASS")

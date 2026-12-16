@@ -23,13 +23,23 @@ CAL_PATH = HERE / "data" / "homo_family_cal.json"
 KNOWN_OOD_FAMILIES = {"SO2Me", "CF3", "CN", "N"}
 
 
+def families_of(subs: str | list | None) -> list[str]:
+    """提取全部取代基族（去重保序），确保非对称双取代如 Me,SO2Me 不会漏检第二个 OOD 基团。"""
+    if isinstance(subs, list):
+        raw_items = [str(x) for x in subs if str(x).strip()]
+    else:
+        raw_items = [x.strip() for x in (subs or "").split(",") if x.strip()]
+    out: list[str] = []
+    for item in raw_items:
+        fam = item.split("(")[0].strip()
+        if fam and fam != "-" and fam not in out:
+            out.append(fam)
+    return out or ["?"]
+
+
 def family_of(subs: str | list | None) -> str:
     """从 subs 字符串或列表提取主取代基族（与 dft_ledger_report 口径一致）。"""
-    if isinstance(subs, list):
-        first = str(subs[0]) if subs else "?"
-    else:
-        first = (subs or "?").split(",")[0].strip()
-    return first.split("(")[0].strip() or "?"
+    return families_of(subs)[0]
 
 
 def _rows_from_sources(ledger_path: Path, csv_821: Path = DFT_821_CSV) -> list[tuple[str, str, float]]:
@@ -155,14 +165,21 @@ def lookup(site: str | None, subs: str | list | None, table: dict | None = None,
       global 统一加 global_offset
     """
     tab = table if table is not None else load_table()
-    fam = family_of(subs)
+    fams = families_of(subs)
+    fam = fams[0]
     key = f"{site or '?'}/{fam}"
-    cell = (tab.get("cells") or {}).get(key)
+    cells = tab.get("cells") or {}
+    cell = cells.get(key)
 
-    ood = fam in set(tab.get("ood_families") or KNOWN_OOD_FAMILIES)
-    if cell and cell.get("ood"):
-        ood = True
-    reason = f"OOD:{key}" if ood else ""
+    ood_set = set(tab.get("ood_families") or KNOWN_OOD_FAMILIES)
+    ood_hits: list[str] = []
+    for fm in fams:
+        ck = f"{site or '?'}/{fm}"
+        c_obj = cells.get(ck)
+        if fm in ood_set or (c_obj and c_obj.get("ood")):
+            ood_hits.append(ck)
+    ood = bool(ood_hits)
+    reason = f"OOD:{','.join(ood_hits)}" if ood else ""
 
     if mode == "family":
         off = float(cell["offset_eV"]) if cell else float(tab.get("global_offset", 0.0))

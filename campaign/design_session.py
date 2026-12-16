@@ -22,7 +22,7 @@ from rdkit import Chem
 
 HERE = Path(__file__).resolve().parent
 SESSIONS_DIR = HERE / "sessions"
-_LOCK = threading.Lock()
+_LOCK = threading.RLock()
 
 
 def _sanitize_id(session_id: Optional[str]) -> str:
@@ -91,6 +91,17 @@ def load_or_create(session_id: Optional[str], brief: dict, base_spec: dict,
     }
 
 
+def mutate_session(session_id: str, mutator, base_dir: Path = SESSIONS_DIR) -> Optional[dict]:
+    """在全局会话锁下原子执行 读 -> 修改 -> 写，防止并发更新 Shortlist 丢数据。"""
+    with _LOCK:
+        sess = load_session(session_id, base_dir)
+        if sess is None:
+            return None
+        mutator(sess)
+        save_session(sess, base_dir)
+        return sess
+
+
 def apply_feedback(sess: dict, *,
                    pin_smiles: list[str] | None = None,
                    unpin_smiles: list[str] | None = None,
@@ -99,11 +110,13 @@ def apply_feedback(sess: dict, *,
     """将本轮用户钦点（pin）、仅移出短名单（unpin）与明确否决（reject）写入会话记忆。"""
     shortlist_by_can = {_canon(x["smiles"]): x for x in sess.get("shortlist") or [] if x.get("smiles")}
     cache = sess.get("items_cache") or {}
+    rej_smis = set(sess.get("rejected_smiles") or [])
 
     for smi in (pin_smiles or []):
         can = _canon(smi)
         if not can:
             continue
+        rej_smis.discard(can)
         if can not in shortlist_by_can:
             item = dict(cache.get(can) or {"smiles": can})
             item["smiles"] = can
@@ -115,7 +128,6 @@ def apply_feedback(sess: dict, *,
         if can:
             shortlist_by_can.pop(can, None)
 
-    rej_smis = set(sess.get("rejected_smiles") or [])
     for smi in (reject_smiles or []):
         can = _canon(smi)
         if can:

@@ -63,7 +63,7 @@ def stage_generate(learn_source, extra=None, seeds=(), mode="pairs",
 
 # ------------------------------------------------------------------ ② 过滤
 
-def stage_filter(smiles: list, learn_source, extra=None) -> dict:
+def stage_filter(smiles: list, learn_source, extra=None, anchor: str = "phosphonic") -> dict:
     """硬规则过滤。规则本体在 janusfc.filter，**这里不重写、不调参**。"""
     _use("janus-generate")
     import janus_generate as JG
@@ -73,7 +73,7 @@ def stage_filter(smiles: list, learn_source, extra=None) -> dict:
 
     try:
         filt, subs, chains = make_core_family_filter(
-            str(learn_source), extra_smiles_file=extra, verbose=False)
+            str(learn_source), extra_smiles_file=extra, anchor=anchor, verbose=False)
     except Exception as exc:                                # noqa: BLE001
         return {"kept": [], "n_in": len(smiles), "n_kept": 0, "error": f"FILTER_BUILD: {exc}"}
 
@@ -235,16 +235,59 @@ def stage_screen(candidates: list, prompt: str | None = None,
 def stage_score(smiles: list, goal: dict, tag: str = "r0", xtb_top: int = 0,
                 source: str | None = None, conf: dict | None = None,
                 backend: str = "local") -> dict:
-    """走 score.py：物理量在 liu，fitness 在本地 goal.json。
+    """走 score.py：真 DFT 优先查表 + 代理补全 + 本地按 goal.json 排序。
 
-    打分前先把**结构因子**（位点 / 裸卤素 / 体积）贴到行上——它们不靠模型，
-    只靠 split_core + fragments，所以跟物理量一起进连乘。
+    命中统一 B3LYP/def2-SVP 真 DFT 库的分子直接采用真值并跳过代理模型，确保排在 Top-N 之前
+    就是真 DFT 口径（避免被代理误差挤出 Top-N 或假排名）。
     """
+    import dft_truth as DT
+    import ref_kb
     import score as S
     import structural as ST
+    from rdkit import Chem
+    from rdkit.Chem import Descriptors
+
+    _use("sa-score")
+    _use("mol-logp")
+    from mol_logp import logp as _calc_lp
+    from sa_score import sa as _calc_sa
 
     t0 = time.time()
-    rows = S.score(smiles, goal=goal, tag=tag, backend=backend)
+    dft_rows: list[dict] = []
+    need_surrogate: list[str] = []
+    for smi in list(dict.fromkeys(s.strip() for s in smiles if s and s.strip())):
+        hit = DT.lookup(smi)
+        if hit is not None and hit.get("HOMO_eV") is not None and hit.get("dipole_D") is not None:
+            mol = Chem.MolFromSmiles(smi)
+            sv, _ = _calc_sa(smi)
+            lp, _ = _calc_lp(smi)
+            near = ref_kb.nearest(smi)
+            row = {
+                "smiles": smi,
+                "HOMO_eV": hit["HOMO_eV"],
+                "HOMO_raw_eV": hit["HOMO_eV"],
+                "dipole_xtb_D": hit["dipole_D"],
+                "dipole_D": hit["dipole_D"],
+                "SA": round(float(sv), 3) if sv is not None else "",
+                "MW": round(float(Descriptors.MolWt(mol)), 2) if mol is not None else "",
+                "logP": lp if lp is not None else "",
+                "sim_max": near.get("sim_max") if near.get("sim_max") is not None else "",
+                "nearest_known": near.get("nearest_known", ""),
+                "metric_source": "dft_B3LYP_def2SVP",
+                "dft_source": hit.get("dft_source") or "dft_truth",
+                "homo_ood": False,
+                "homo_ood_reason": "",
+                "backend": "dft_truth",
+                "error": "",
+            }
+            dft_rows.append(row)
+        else:
+            need_surrogate.append(smi)
+
+    surr_rows = S.score(need_surrogate, goal=goal, tag=tag, backend=backend) if need_surrogate else []
+    by_smi = {r["smiles"]: r for r in dft_rows + surr_rows}
+    rows = [by_smi[s] for s in list(dict.fromkeys(x.strip() for x in smiles if x and x.strip())) if s in by_smi]
+
     terms = goal.get("structural") or {}
     n_bad = 0
     for r in rows:
@@ -258,6 +301,7 @@ def stage_score(smiles: list, goal: dict, tag: str = "r0", xtb_top: int = 0,
         r.update(ST.factors(ann, terms))
         r["site"] = ann.get("site")
         r["subs_named"] = ",".join(ann.get("subs") or [])
+        DT.apply_to_row(r)
     info = {}
     if xtb_top:
         info = S.add_xtb_dipole(rows, top=xtb_top)
@@ -555,7 +599,8 @@ def run_round(cfg: dict, goal: dict, limit: int = 200, no_score: bool = False,
                llm_backend: str = "none", validate: int = 0,
                dft_basis: str = "def2svp", playbook: list | None = None,
                model_version: str | None = None, dft_budget: int | None = None,
-               stalled: bool = False, last_dft: dict | None = None, **llm_kw) -> dict:
+               stalled: bool = False, last_dft: dict | None = None,
+               exclude_smiles: set | None = None, **llm_kw) -> dict:
     """跑一轮，返回阶段表。`limit` 为过滤后目标出货数（自动增量枚举直到达标或穷尽）。"""
     import board as B
 
@@ -603,6 +648,10 @@ def run_round(cfg: dict, goal: dict, limit: int = 200, no_score: bool = False,
                 per_core=max(180, limit * 8),
             )
             kept_filtered = [s for s in gen_smis if _hard_ok(s)]
+            if exclude_smiles:
+                fresh = [s for s in kept_filtered if s not in exclude_smiles]
+                if fresh:
+                    kept_filtered = fresh
             g = {"smiles": gen_smis, "error": None, "seconds": round(time.time() - t_gen, 2), "whitelist": None}
             drop_rate = round(1.0 - len(kept_filtered) / max(len(gen_smis), 1), 3)
             f = {"kept": kept_filtered, "n_kept": len(kept_filtered), "drop_rate": drop_rate, "error": None}
@@ -610,12 +659,16 @@ def run_round(cfg: dict, goal: dict, limit: int = 200, no_score: bool = False,
         g = stage_generate(cfg["learn_source"], cfg.get("extra"), cfg.get("seeds", ()),
                            mode=cfg.get("mode", "pairs"),
                            per_core_budget=pcb, limit=raw_limit)
-        f = stage_filter(g["smiles"], cfg["learn_source"], cfg.get("extra"))
+        f = stage_filter(g["smiles"], cfg["learn_source"], cfg.get("extra"), anchor=anchor_pref)
         kept_filtered = [
             s for s in (f["kept"] or [])
             if (not allowed_cores or B.core_of(s) in allowed_cores)
             and _hard_ok(s)
         ]
+        if exclude_smiles:
+            fresh = [s for s in kept_filtered if s not in exclude_smiles]
+            if fresh:
+                kept_filtered = fresh
         if f["error"] or (limit > 0 and len(kept_filtered) >= max(limit * 6, 120)) or len(g["smiles"]) <= prev_raw_n:
             break
         prev_raw_n = len(g["smiles"])

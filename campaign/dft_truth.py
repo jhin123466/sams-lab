@@ -27,7 +27,7 @@ DFT_821_CSV = HERE / "data" / "tm_pass_821.csv"
 CORE_DFT_JSON = HERE / "data" / "core_dft_benchmarks.json"
 REF_269_DFT_JSON = HERE / "data" / "ref_kb_dft_269.json"
 LOCAL_PYSCF_DFT_JSON = HERE / "data" / "pyscf_local_dft.json"
-_WRITE_LOCK = threading.Lock()
+_WRITE_LOCK = threading.RLock()
 
 _CACHE_KEY: tuple[float, float, float, float] | None = None
 _EXACT_MAP: dict[str, dict] = {}
@@ -72,6 +72,15 @@ def _ensure_loaded() -> None:
     key = (_mtime(DFT_821_CSV), _mtime(CORE_DFT_JSON), _mtime(REF_269_DFT_JSON), _mtime(LOCAL_PYSCF_DFT_JSON))
     if _CACHE_KEY == key:
         return
+    with _WRITE_LOCK:
+        key = (_mtime(DFT_821_CSV), _mtime(CORE_DFT_JSON), _mtime(REF_269_DFT_JSON), _mtime(LOCAL_PYSCF_DFT_JSON))
+        if _CACHE_KEY == key:
+            return
+        _reload_unlocked(key)
+
+
+def _reload_unlocked(key: tuple[float, float, float, float]) -> None:
+    global _CACHE_KEY, _EXACT_MAP, _NOSTEREO_MAP
 
     exact: dict[str, dict] = {}
     nostereo: dict[str, dict] = {}

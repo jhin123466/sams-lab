@@ -1,0 +1,34 @@
+{
+  "basis": "B3LYP/def2-SVP",
+  "updated": "2026-12-15 22:32:46",
+  "count": 3,
+  "entries": {
+    "Cc1ccc2c(c1)[nH]c1ccccc12": {
+      "smiles": "Cc1ccc2c(c1)[nH]c1ccccc12",
+      "method": "RI-B3LYP/def2-SVP (fast)",
+      "dft_homo_eV": -5.6374,
+      "dft_lumo_eV": -0.7949,
+      "dft_gap_eV": 4.8425,
+      "dft_dipole_D": 1.861,
+      "updated": "2026-12-14 15:54:33"
+    },
+    "Cc1ccc2c(c1)c1ccc(C)cc1n2CCCC(=O)O": {
+      "smiles": "Cc1ccc2c(c1)n(CCCC(=O)O)c1ccc(C)cc21",
+      "method": "RI-B3LYP/def2-SVP (fast)",
+      "dft_homo_eV": -5.2736,
+      "dft_lumo_eV": -0.6264,
+      "dft_gap_eV": 4.6472,
+      "dft_dipole_D": 3.511,
+      "updated": "2026-12-14 16:00:53"
+    },
+    "COc1ccc(-c2ccc3c(c2)c2cc(-c4ccc(OC)cc4)ccc2n3CCCCP(=O)(O)O)cc1": {
+      "smiles": "COc1ccc(-c2ccc3c(c2)c2cc(-c4ccc(OC)cc4)ccc2n3CCCCP(=O)(O)O)cc1",
+      "method": "RI-B3LYP(b3lypg)/def2-SVP @ GFN2-xTB (local PySCF)",
+      "dft_homo_eV": -5.1796,
+      "dft_lumo_eV": -0.9547,
+      "dft_gap_eV": 4.2249,
+      "dft_dipole_D": 2.72,
+      "updated": "2026-12-15 22:32:46"
+    }
+  }
+}

@@ -95,14 +95,34 @@ export const Mol3DModal: React.FC<Props> = ({ item, onClose }) => {
   useEffect(() => {
     if (!data?.sdf || !hostRef.current) return
     let disposed = false
+    const container = hostRef.current
+
+    const releaseCanvas = () => {
+      try {
+        viewerRef.current?.clear?.()
+      } catch {
+        // ignore
+      }
+      try {
+        const canvases = container.querySelectorAll('canvas')
+        canvases.forEach((cv) => {
+          const gl = cv.getContext('webgl2') || cv.getContext('webgl')
+          gl?.getExtension('WEBGL_lose_context')?.loseContext()
+        })
+      } catch {
+        // ignore
+      }
+      container.innerHTML = ''
+      viewerRef.current = null
+    }
 
     ;(async () => {
       const mod: any = await import('3dmol')
       if (disposed || !hostRef.current) return
       const $3Dmol = mod.default || mod
       threeDmolRef.current = $3Dmol
-      hostRef.current.innerHTML = ''
-      const viewer = $3Dmol.createViewer(hostRef.current, {
+      releaseCanvas()
+      const viewer = $3Dmol.createViewer(container, {
         backgroundColor: '#F7F9FB',
         antialias: true,
       })
@@ -118,7 +138,7 @@ export const Mol3DModal: React.FC<Props> = ({ item, onClose }) => {
 
     return () => {
       disposed = true
-      viewerRef.current = null
+      releaseCanvas()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data])

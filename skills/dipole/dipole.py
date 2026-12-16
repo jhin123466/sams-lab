@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 from pathlib import Path
 from typing import Optional, Tuple
 
@@ -43,9 +44,13 @@ _HERE = Path(__file__).resolve()
 _REPO = _HERE.parents[2]
 _DEFAULT_MODEL = _REPO / "models" / "samdomain_dipole_ft821.model"
 MODEL = Path(os.environ.get("PEROV_MACE_MODEL", _DEFAULT_MODEL))
-DEVICE = os.environ.get("PEROV_MACE_DEVICE", "cpu")
 
 _CALC = None
+_LOCK = threading.Lock()
+
+
+def _device() -> str:
+    return os.environ.get("PEROV_MACE_DEVICE", "cpu")
 
 
 def _calc():
@@ -58,14 +63,14 @@ def _calc():
         from mace.calculators import MACECalculator
     except ImportError as exc:
         raise RuntimeError(f"mace 包不可用: {exc}") from exc
-    _CALC = MACECalculator(model_paths=str(MODEL), device=DEVICE, default_dtype="float64")
+    _CALC = MACECalculator(model_paths=str(MODEL), device=_device(), default_dtype="float64")
     return _CALC
 
 
 def env_info() -> dict:
     import mace
     import torch
-    return {"model": MODEL.name, "device": DEVICE, "mace": getattr(mace, "__version__", "?"),
+    return {"model": MODEL.name, "device": _device(), "mace": getattr(mace, "__version__", "?"),
             "torch": torch.__version__}
 
 
@@ -126,11 +131,6 @@ def dipole(mol_or_smiles, geom=None, seed: int = 42) -> Tuple[Optional[float], O
     geom=None       用 ETKDG+MMFF 构象（快，MAE ~1.5 D，只当定性）
     geom=(sym, pos) 用给定几何（传 xTB 几何时 MAE ~0.41 D，与训练同源）
     """
-    try:
-        calc = _calc()
-    except Exception as exc:                               # noqa: BLE001
-        return None, f"MODEL_UNAVAILABLE: {str(exc)[:140]}"
-
     got, why = _as_geom(mol_or_smiles, geom, seed)
     if got is None:
         return None, why or "NO_CONFORMER"
@@ -138,9 +138,17 @@ def dipole(mol_or_smiles, geom=None, seed: int = 42) -> Tuple[Optional[float], O
 
     try:
         from ase import Atoms
-        atoms = Atoms(numbers=numbers, positions=pos)
-        atoms.calc = calc
-        val = float(atoms.get_potential_energy())          # ← Debye，不是 eV
+        # ASE MACECalculator 在实例上持有可变 atoms/results，多线程必须串行加锁防止串数
+        with _LOCK:
+            calc = _calc()
+            atoms = Atoms(numbers=numbers, positions=pos)
+            atoms.calc = calc
+            val = float(atoms.get_potential_energy())          # ← Debye，不是 eV
+    except RuntimeError as exc:
+        msg = str(exc)
+        if "权重不在" in msg or "mace 包不可用" in msg:
+            return None, f"MODEL_UNAVAILABLE: {msg[:140]}"
+        return None, f"INFERENCE_FAILED: {msg[:140]}"
     except Exception as exc:                               # noqa: BLE001
         return None, f"INFERENCE_FAILED: {str(exc)[:140]}"
     if not np.isfinite(val):

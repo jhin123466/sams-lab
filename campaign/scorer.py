@@ -12,7 +12,7 @@
 
 | backend | 在哪跑 | 偶极几何 | 组成 | 速度 |
 |---|---|---|---|---|
-| `ft`     | remote GPU | ETKDG | FT-TM + MACE + SA（现状，默认） | 0.6 s/个 + 往返 |
+| `ft`     | liu 4090 | ETKDG | FT-TM + MACE + SA（现状，默认） | 0.6 s/个 + 往返 |
 | `local`  | **本机 GPU** | **xTB** | tm-homo(FT head) + MACE ft204(cuda) + sa-score | ~3.6 s/个 |
 | `auto`   | 先 local，失败退回 ft | — | — | — |
 
@@ -62,9 +62,9 @@ def _backend_ft(smiles_list, tag: str = "job", ft_head: str | None = None, **kw)
     if str(HERE) not in sys.path:
         sys.path.insert(0, str(HERE))
     try:
-        from remote_exec import ALL_WHAT, DEFAULT_FT_HEAD, score as liu_score
+        from liu_exec import ALL_WHAT, DEFAULT_FT_HEAD, score as liu_score
     except ImportError as exc:
-        raise RuntimeError("未配置远端打分后端（remote_exec 不存在），请使用 backend='local'。") from exc
+        raise RuntimeError("未配置远端打分后端（liu_exec 不存在），请使用 backend='local'。") from exc
 
     head = DEFAULT_FT_HEAD if ft_head is None else ft_head
     rows = liu_score(list(smiles_list), what=ALL_WHAT, tag=tag, ft_head=head)
@@ -129,7 +129,7 @@ def _backend_local(smiles_list, seed: int = 42, geo=None, xtb_workers: int = 6, 
         nw = max(1, min(int(xtb_workers), len(need_geo)))
         if nw == 1:
             for s in need_geo:
-                m, dinfo, w = xtb_cache.geom_and_dipole(s, seed=seed)
+                m, dinfo, w = xtb_cache.geom_and_dipole(s, seed=seed, need_dipole=False)
                 if m is not None:
                     geo_map[s] = m
                     if dinfo is not None:
@@ -138,7 +138,7 @@ def _backend_local(smiles_list, seed: int = 42, geo=None, xtb_workers: int = 6, 
                     geo_err[s] = w
         else:
             def _one_geo(s: str):
-                return s, xtb_cache.geom_and_dipole(s, seed=seed)
+                return s, xtb_cache.geom_and_dipole(s, seed=seed, need_dipole=False)
 
             with ThreadPoolExecutor(max_workers=nw) as ex:
                 for s, (m, dinfo, w) in ex.map(_one_geo, need_geo):
@@ -231,7 +231,6 @@ def score_smiles(smiles_list, backend: str = "local", use_cache: bool = True,
     if backend == "local":
         try:
             import ref_kb
-            import xtb_cache
             _use("mol-logp")
             from mol_logp import logp as _calc_lp
             backfilled = []
@@ -243,11 +242,6 @@ def score_smiles(smiles_list, backend: str = "local", use_cache: bool = True,
                     lp, _ = _calc_lp(r["smiles"])
                     if lp is not None:
                         r["logP"] = lp
-                        changed = True
-                if r.get("axial_cos") in (None, ""):
-                    _, dinfo, _ = xtb_cache.geom_and_dipole(r["smiles"], seed=kw.get("seed", 42))
-                    if dinfo and dinfo.get("axial_cos") is not None:
-                        r["axial_cos"] = round(float(dinfo["axial_cos"]), 4)
                         changed = True
                 if r.get("sim_max") in (None, ""):
                     nk = ref_kb.nearest(r["smiles"])

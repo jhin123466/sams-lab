@@ -13,7 +13,7 @@
 - **物理计算与可移植 Skill 层（`skills/`）**：
   - 电子结构代理：`tm-homo`（基于 821 条 `B3LYP/def2-SVP` 二次微调的 Transformer-M，自动优先 GPU 推理、输入 `ETKDG(seed=42)` 3D 构象；`val MAE = 0.094 eV`，全库回测 `MAE = 0.035 eV, r = 0.989`）。
   - 分子偶极代理：`dipole`（基于 `GFN2-xTB` 平衡几何的 `MACE ft821` 标量偶极模型，`MAE = 0.771 D`）。
-  - 3D 构象、量子化学与物化性质：`conformer3d`（6 线程并行 `GFN2-xTB` + SDF 缓存）、`pyscf-dft`（跨平台本机快速真 DFT 单点 `RI-B3LYP(b3lypg)/def2-SVP @ GFN2-xTB`，算完自动回流真值库）、`mol-logp`（Wildman-Crippen `logP`）、`sa-score`（RDKit SA）、`mol-draw`、`smiles-parse`、`split-core`、`janus-generate`。
+  - 3D 构象、量子化学与器件物理：`conformer3d`（6 线程并行 `GFN2-xTB` + SDF 缓存）、`pyscf-dft`（跨平台本机快速真 DFT 单点 `RI-B3LYP(b3lypg)/def2-SVP @ GFN2-xTB`，算完自动回流真值库）、`device-physics`（分子 → 器件多尺度物理引擎：1B 纯 Python 1D Scharfetter–Gummel PDD 偏微分方程 + `ITO / ITO/NiOx / FTO` 衬底预设 + 独立界面诊断徽章 + 单实验室 3 参 LOSO 标定）、`mol-logp`（Wildman-Crippen `logP`）、`sa-score`（RDKit SA）、`mol-draw`、`smiles-parse`、`split-core`、`janus-generate`。
 
 ---
 
@@ -87,7 +87,7 @@
 - `GET /health`：服务状态、19 核清单与真 DFT 真值覆盖统计。
 - `GET /api/models`、`POST /api/models/discover`、`POST /api/chat/stream`：标准 OpenAI 兼容（含 DeepSeek 官方 `deepseek-reasoner` 多轮 `reasoning_content` 完整回传、裸域名自动补 `/v1`、同域 Key 隔离）与 Ollama 多模型配置、自动探测模型列表、SSE 流式推理、实时 `tool_progress` 阶段推送与多轮工具调用。
 - `GET /tools/list_core_benchmarks`、`POST /tools/quick_design`、`POST /tools/explore_sams`、`POST /tools/stepwise_design`：三条核心设计路线。
-- `POST /tools/score_smiles`、`POST /tools/run_fast_dft`（本机 PySCF `RI-B3LYP/def2-SVP` 即时验真并自动回流真值库）、`POST /tools/mol_3d`（GFN2-xTB 3D 平衡构象 SDF 接口，供前端 `3Dmol.js` 弹窗渲染）、`POST /tools/check_synthesizability`、`POST /tools/export_shortlist`、`POST /tools/update_shortlist`、`POST /tools/search_ref_kb`、`POST /tools/search_mechanism_kb`、`POST /tools/draw_molecules`。
+- `POST /tools/score_smiles`、`POST /tools/run_fast_dft`（本机 PySCF `RI-B3LYP/def2-SVP` 即时验真并自动回流真值库）、`POST /tools/predict_device_pv`（分子 → 器件多尺度物理评估：1B 1D-PDD PDE + `ITO/NiOx` 衬底模式 + 3 项独立诊断徽章 + 单实验室 3 参 LOSO 标定）、`POST /tools/mol_3d`（GFN2-xTB 3D 平衡构象 SDF 接口，供前端 `3Dmol.js` 弹窗渲染）、`POST /tools/check_synthesizability`、`POST /tools/export_shortlist`、`POST /tools/update_shortlist`、`POST /tools/search_ref_kb`、`POST /tools/search_mechanism_kb`、`POST /tools/draw_molecules`。
 
 ### 本地启动与验证
 

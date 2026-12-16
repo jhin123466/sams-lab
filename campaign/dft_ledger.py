@@ -68,17 +68,18 @@ def append(rows: list, campaign: str = "", round_id: str = "",
         seen = {(r["smiles"], r["basis"]) for r in old}
         new = []
         for r in rows or []:
-            if not r.get("dft"):
+            if r.get("dft") in (None, ""):
                 continue
             key = (r["smiles"], basis)
             if key in seen:
                 continue
             seen.add(key)
+            dip_val = r.get("dipole") if r.get("dipole") not in (None, "") else r.get("dft_dipole_D", "")
             new.append({"smiles": r["smiles"], "core": r.get("core", ""),
                         "chain": r.get("chain", ""), "subs": r.get("subs", ""),
                         "site": r.get("site", ""),
                         "ft_homo_eV": r.get("ft"), "dft_homo_eV": r.get("dft"),
-                        "delta_eV": r.get("delta"), "dft_dipole_D": r.get("dipole", ""),
+                        "delta_eV": r.get("delta"), "dft_dipole_D": dip_val,
                         "basis": basis, "geometry": geometry,
                         "campaign": campaign, "round": round_id,
                         "added": time.strftime("%Y-%m-%d %H:%M")})

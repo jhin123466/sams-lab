@@ -102,6 +102,68 @@ export interface MechanismMatch {
   candidate_only?: boolean
 }
 
+export interface DeviceDiagBadge {
+  level: 'good' | 'mid' | 'warn' | 'unknown'
+  label: string
+}
+
+export interface DevicePVItem {
+  rank?: number
+  input_index: number
+  name: string
+  core?: string
+  smiles: string
+  image_url?: string | null
+  metric_source?: string
+  dft_source?: string
+  error?: string
+  device?: {
+    Voc_V: number
+    Jsc_mA_cm2: number
+    FF_pct: number
+    PCE_pct: number
+    Voc_rad_V?: number
+    conv?: string
+  }
+  device_1a?: { Voc_V: number; Jsc_mA_cm2: number; FF_pct: number; PCE_pct: number }
+  device_1b_pdd?: { Voc_V: number; Jsc_mA_cm2: number; FF_pct: number; PCE_pct: number; conv?: string } | null
+  interface?: {
+    HOMO_gas_eV: number
+    LUMO_gas_eV: number
+    HOMO_solid_eV: number
+    mu_head_par_D: number
+    dPhi_mol_eV: number
+    Phi_eff_eV: number
+    dE_loss_eV: number
+    Phi_b_eV: number
+    dE_C_eV: number
+    R_contact_ohm_cm2: number
+    S_p_ext_cm_s: number
+    d_bridge_A: number
+    anchor_type: string
+  }
+  diagnostics?: {
+    area_mol_A2: number | null
+    area_badge: DeviceDiagBadge
+    esp_min_top_kcal: number | null
+    esp_badge: DeviceDiagBadge
+    dg_h2o_per_ha: number | null
+    dg_dmso_per_ha: number | null
+    wetting_badge: DeviceDiagBadge
+    headgroup_source?: string
+  }
+  warnings?: string[]
+}
+
+export interface DeviceCalibrationSummary {
+  n_calibrated: number
+  substrate: string
+  f_eqe: number
+  fitted_params: { voc_shift_eV: number; s_pin: number; R_s_ext_ohm_cm2: number }
+  loso_rmse: { Voc_mV: number; FF_pct: number; PCE_pct: number | null }
+  error?: string
+}
+
 export interface ModelOption {
   id: string
   label: string

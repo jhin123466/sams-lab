@@ -212,7 +212,7 @@ def factors(row: dict, goal: dict, source: str | None = None,
     """纯物理指标内部排序评分（ADR-0001/0002/0003/0008），已裁撤主观经验结构扣分。"""
     import homo_cal
 
-    is_dft = row.get("metric_source") == "dft_B3LYP_def2SVP"
+    is_dft = str(row.get("metric_source") or "").startswith("dft_")
     homo_raw = _num(row.get("HOMO_eV")) if is_dft else _num(row.get("HOMO_raw_eV"))
     if not math.isfinite(homo_raw):
         homo_raw = _num(row.get("HOMO_eV"))
@@ -223,7 +223,12 @@ def factors(row: dict, goal: dict, source: str | None = None,
         cal_info = homo_cal.lookup(row.get("site"), row.get("subs_named"),
                                    table=cal_table, mode=cal_mode)
     homo = homo_raw + cal_info["offset_eV"] if math.isfinite(homo_raw) else float("nan")
-    dip = dipole_value(row, goal)
+    if is_dft and math.isfinite(_num(row.get("dipole_D"))):
+        dip = round(max(0.0, _num(row.get("dipole_D"))), 4)
+    elif is_dft and math.isfinite(_num(row.get("dipole_xtb_D"))):
+        dip = round(max(0.0, _num(row.get("dipole_xtb_D"))), 4)
+    else:
+        dip = dipole_value(row, goal)
 
     vbm = resolve_vbm(goal)
     lo_off, hi_off = goal.get("homo_plateau", [0.01, 0.10])
@@ -265,8 +270,13 @@ def factors(row: dict, goal: dict, source: str | None = None,
     # HOMO 先中再谈其他（分层排序）：
     #   Tier 1: HOMO 命中 [VBM+0.01, VBM+0.10] (f_homo == 1.0) -> fitness ∈ [0.50, 1.00]，按其余指标排序
     #   Tier 2: HOMO 未命中 -> fitness ∈ [0.00, 0.49)，严格排在所有命中分子之后，优先按接近 HOMO 排序
-    secondary = f_dip * f_logp * f_sa * f_nov
-    if f_homo >= 1.0 - 1e-9:
+    # 防止单项归零（如 logP 略超窗）将整个 Tier 1 连乘塌缩成 0.50 并列：保留加权梯度 + 软底乘性惩罚
+    sub_avg = 0.30 * f_dip + 0.30 * f_logp + 0.30 * f_sa + 0.10 * f_nov
+    sub_prod = (0.25 + 0.75 * f_dip) * (0.25 + 0.75 * f_logp) * (0.25 + 0.75 * f_sa) * (0.50 + 0.50 * f_nov)
+    secondary = 0.50 * sub_avg + 0.50 * sub_prod
+    if mode == "hard" and f_dip == 0.0:
+        fitness = 0.0
+    elif f_homo >= 1.0 - 1e-9:
         fitness = 0.50 + 0.50 * secondary
     else:
         fitness = 0.49 * (f_homo ** 1.5) * (0.25 + 0.75 * secondary)

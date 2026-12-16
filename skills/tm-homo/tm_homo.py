@@ -17,6 +17,7 @@ from __future__ import annotations
 import importlib
 import os
 import sys
+import threading
 import types
 from argparse import Namespace
 from pathlib import Path
@@ -45,8 +46,7 @@ _HERE = Path(__file__).resolve()
 _REPO = _HERE.parents[2]
 TM_SRC = Path(os.environ.get("PEROV_TM_SRC", _REPO / "vendor" / "TM_src"))
 TM_SHIM = Path(os.environ.get("PEROV_TM_SHIM", _REPO / "vendor" / "tm_local" / "fairseq_shim"))
-FT_HEAD = Path(os.environ.get(
-    "PEROV_TM_FT_HEAD", _REPO / "models" / "tm_homo_ft_head_821.pt"))
+FT_HEAD = Path(os.environ.get("PEROV_TM_FT_HEAD", _REPO / "models" / "tm_homo_ft_head_821.pt"))
 
 # OGB atom feature 的 9 维允许值（顺序不能改，模型按这个顺序训练）
 _A = dict(
@@ -72,6 +72,7 @@ def _atom_feature(a) -> List[int]:
 
 
 _MODEL = None
+_LOCK = threading.Lock()
 
 
 def env_info() -> dict:
@@ -94,54 +95,57 @@ def _build_model():
     global _MODEL
     if _MODEL is not None:
         return _MODEL
-    if not (TM_SRC / "Transformer-M").is_dir():
-        raise RuntimeError(f"TM 源码不在: {TM_SRC}")
-    if not FT_HEAD.is_file():
-        raise RuntimeError(f"FT 权重不在: {FT_HEAD}")
+    with _LOCK:
+        if _MODEL is not None:
+            return _MODEL
+        if not (TM_SRC / "Transformer-M").is_dir():
+            raise RuntimeError(f"TM 源码不在: {TM_SRC}")
+        if not FT_HEAD.is_file():
+            raise RuntimeError(f"FT 权重不在: {FT_HEAD}")
 
-    for p in (str(TM_SRC / "Transformer-M" / "data"), str(TM_SRC), str(TM_SHIM)):
-        if p not in sys.path:
-            sys.path.insert(0, p)
-    # 包目录名带连字符（Transformer-M），语法上 `import` 不了；
-    # 这里手工造一个合法名字的父包，__path__ 指向同一目录，
-    # 这样就不会执行它的 __init__.py（那个会连带 import criterions，需要完整 fairseq）。
-    if "TransformerM" not in sys.modules:
-        pkg = types.ModuleType("TransformerM")
-        pkg.__path__ = [str(TM_SRC / "Transformer-M")]
-        sys.modules["TransformerM"] = pkg
+        for p in (str(TM_SRC / "Transformer-M" / "data"), str(TM_SRC), str(TM_SHIM)):
+            if p not in sys.path:
+                sys.path.insert(0, p)
+        # 包目录名带连字符（Transformer-M），语法上 `import` 不了；
+        # 这里手工造一个合法名字的父包，__path__ 指向同一目录，
+        # 这样就不会执行它的 __init__.py（那个会连带 import criterions，需要完整 fairseq）。
+        if "TransformerM" not in sys.modules:
+            pkg = types.ModuleType("TransformerM")
+            pkg.__path__ = [str(TM_SRC / "Transformer-M")]
+            sys.modules["TransformerM"] = pkg
 
-    import torch
-    mod = importlib.import_module("TransformerM.models.transformer_m")
-    # 必须用 TransformerMQM9，不是 TransformerM。
-    # 依据：model 的 build_model 写的是 `if args.load_qm9: TransformerMQM9 else TransformerM`，
-    # 而训练时的 cfg 是 load_qm9=True。两者 encoder 不同（TransformerMEncoderQM9 vs
-    # TransformerMEncoder），拿错类能 load 得下去但输出偏 0.3~0.4 eV（实测 MAE 0.21 vs 0.048）。
-    model = mod.TransformerMQM9(Namespace(
-        max_positions=512, num_atoms=4608, num_in_degree=512, num_out_degree=512,
-        num_edges=1536, num_spatial=512, num_edge_dis=128, edge_type="multi_hop",
-        multi_hop_max_dist=1, encoder_layers=12, encoder_embed_dim=768,
-        encoder_ffn_embed_dim=768, encoder_attention_heads=32, dropout=0.0,
-        attention_dropout=0.1, act_dropout=0.1, num_segment=2,
-        no_token_positional_embeddings=False, encoder_normalize_before=True,
-        # ↓ 这两个必须从 checkpoint_best.pt 的 cfg.model 里拄，不能凭默认值猜。
-        # activation_fn 会传给 ClassificationHead；写成 gelu 参数形状一样、strict 也能过，
-        # 但输出完全不同（实测 4PACz 偏 0.44 eV，全局 MAE 0.21 vs 0.049）。
-        apply_init=False, activation_fn="relu", encoder_learned_pos=False,
-        sandwich_ln=False, droppath_prob=0.0, add_3d=True, num_3d_bias_kernel=128,
-        no_2d=True, mode_prob="0.2,0.2,0.6", remove_head=True, num_classes=1,
-        max_nodes=MAX_NODE, seed=1))
+        import torch
+        mod = importlib.import_module("TransformerM.models.transformer_m")
+        # 必须用 TransformerMQM9，不是 TransformerM。
+        # 依据：model 的 build_model 写的是 `if args.load_qm9: TransformerMQM9 else TransformerM`，
+        # 而训练时的 cfg 是 load_qm9=True。两者 encoder 不同（TransformerMEncoderQM9 vs
+        # TransformerMEncoder），拿错类能 load 得下去但输出偏 0.3~0.4 eV（实测 MAE 0.21 vs 0.048）。
+        model = mod.TransformerMQM9(Namespace(
+            max_positions=512, num_atoms=4608, num_in_degree=512, num_out_degree=512,
+            num_edges=1536, num_spatial=512, num_edge_dis=128, edge_type="multi_hop",
+            multi_hop_max_dist=1, encoder_layers=12, encoder_embed_dim=768,
+            encoder_ffn_embed_dim=768, encoder_attention_heads=32, dropout=0.0,
+            attention_dropout=0.1, act_dropout=0.1, num_segment=2,
+            no_token_positional_embeddings=False, encoder_normalize_before=True,
+            # ↓ 这两个必须从 checkpoint_best.pt 的 cfg.model 里拄，不能凭默认值猜。
+            # activation_fn 会传给 ClassificationHead；写成 gelu 参数形状一样、strict 也能过，
+            # 但输出完全不同（实测 4PACz 偏 0.44 eV，全局 MAE 0.21 vs 0.049）。
+            apply_init=False, activation_fn="relu", encoder_learned_pos=False,
+            sandwich_ln=False, droppath_prob=0.0, add_3d=True, num_3d_bias_kernel=128,
+            no_2d=True, mode_prob="0.2,0.2,0.6", remove_head=True, num_classes=1,
+            max_nodes=MAX_NODE, seed=1))
 
-    sd = torch.load(str(FT_HEAD), map_location="cpu", weights_only=False)
-    # 权重存的是 wrapper（TransformerMModel）的 state_dict，key 比 encoder 多一层 "encoder."
-    sd = {k[len("encoder."):] if k.startswith("encoder.") else k: v for k, v in sd.items()}
-    missing, unexpected = model.load_state_dict(sd, strict=False)
-    if missing or unexpected:
-        raise RuntimeError(f"权重结构不匹配: missing={list(missing)[:3]} unexpected={list(unexpected)[:3]}")
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model = model.eval().to(device)
-    model._sams_device = device
-    _MODEL = model
-    return _MODEL
+        sd = torch.load(str(FT_HEAD), map_location="cpu", weights_only=False)
+        # 权重存的是 wrapper（TransformerMModel）的 state_dict，key 比 encoder 多一层 "encoder."
+        sd = {k[len("encoder."):] if k.startswith("encoder.") else k: v for k, v in sd.items()}
+        missing, unexpected = model.load_state_dict(sd, strict=False)
+        if missing or unexpected:
+            raise RuntimeError(f"权重结构不匹配: missing={list(missing)[:3]} unexpected={list(unexpected)[:3]}")
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        model = model.eval().to(device)
+        model._sams_device = device
+        _MODEL = model
+        return _MODEL
 
 
 def _ensure_conformer_path() -> None:
@@ -182,10 +186,12 @@ def _forward(smi: str, seed: int) -> Optional[float]:
         edge_input=torch.zeros(n, n, 1, 3, dtype=torch.long), y=torch.tensor([1.0]))
     model = _build_model()
     device = getattr(model, "_sams_device", torch.device("cpu"))
-    batch = _to_device(collator_3d([item], max_node=MAX_NODE, multi_hop_max_dist=1), device)
-    with torch.no_grad():
-        out = model(batch)
-    return float(out[0][:, 0, :].reshape(-1)[0].detach().cpu().item()) * TRAIN_STD + TRAIN_MEAN
+    with _LOCK:
+        batch = _to_device(collator_3d([item], max_node=MAX_NODE, multi_hop_max_dist=1), device)
+        with torch.no_grad():
+            out = model(batch)
+        val = float(out[0][:, 0, :].reshape(-1)[0].detach().cpu().item())
+    return val * TRAIN_STD + TRAIN_MEAN
 
 
 def samples(smiles: str, n_conformers: int = DEFAULT_CONFORMERS) -> List[float]:

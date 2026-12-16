@@ -271,16 +271,22 @@ def register_cores(names: Iterable[str] | None = None,
         def _prioritized_from_seeds(cls, seeds, *args, **kwargs):
             sp = _orig_from_seeds(seeds, *args, **kwargs)
             def _chain_rank(ch: str):
-                has_p = "P(=O)(O)O" in ch
-                is_aliph = has_p and ("c" not in ch.split("P(")[0])
+                has_p = "P(=O)(O)O" in ch or "O=P(O)(O)" in ch
+                norm = ch.replace("[13CH3]", "*").replace("[13C]", "*")
+                is_aliph = has_p and ("c" not in norm.split("P(")[0])
                 pref_order = ("*CCCCP(=O)(O)O", "*CCP(=O)(O)O", "*CCCP(=O)(O)O", "*CCCCCCP(=O)(O)O")
-                pref_idx = pref_order.index(ch) if ch in pref_order else 99
+                pref_idx = pref_order.index(norm) if norm in pref_order else 99
                 return (0 if is_aliph else (1 if has_p else 2), pref_idx, ch)
             sp.chains = tuple(sorted(sp.chains, key=_chain_rank))
             return sp
 
         FC.FixedCoreSpace.from_seeds = _prioritized_from_seeds
         FC.FixedCoreSpace._chains_patched = True
+
+    # 清除注册新核前可能缓存在 board._SPLIT_CACHE 中的 "?" 过期记录
+    b_mod = sys.modules.get("board")
+    if b_mod is not None and hasattr(b_mod, "clear_core_cache"):
+        b_mod.clear_core_cache()
 
     return registered
 

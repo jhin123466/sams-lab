@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -162,19 +163,41 @@ def _fit(r) -> float:
 
 # ------------------------------------------------------------------ 派生视图
 
-_SPLIT_CACHE: dict = {}
+_SPLIT_CACHE: dict[str, str] = {}
+_SPLIT_CACHE_LOCK = threading.Lock()
+_CORES_BOOTSTRAPPED = False
+
+
+def clear_core_cache() -> None:
+    with _SPLIT_CACHE_LOCK:
+        _SPLIT_CACHE.clear()
 
 
 def core_of(smiles: str) -> str:
-    if smiles in _SPLIT_CACHE:
-        return _SPLIT_CACHE[smiles]
+    global _CORES_BOOTSTRAPPED
+    with _SPLIT_CACHE_LOCK:
+        cached = _SPLIT_CACHE.get(smiles)
+    if cached is not None:
+        return cached
     p = str(HERE.parent / "skills" / "split-core")
     if p not in sys.path:
         sys.path.insert(0, p)
     from split_core import split
     parts, _ = split(smiles)
     out = (parts or {}).get("core") or "?"
-    _SPLIT_CACHE[smiles] = out
+    if out == "?" and not _CORES_BOOTSTRAPPED:
+        _CORES_BOOTSTRAPPED = True
+        try:
+            import core_registry as CR
+            CR.register_cores()
+            parts, _ = split(smiles)
+            out = (parts or {}).get("core") or "?"
+        except Exception:                             # noqa: BLE001
+            pass
+    with _SPLIT_CACHE_LOCK:
+        if len(_SPLIT_CACHE) >= 8192:
+            _SPLIT_CACHE.clear()
+        _SPLIT_CACHE[smiles] = out
     return out
 
 

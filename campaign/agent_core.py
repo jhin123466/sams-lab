@@ -13,8 +13,7 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 import httpx
-from langgraph.graph import END, StateGraph
-from openai import OpenAI
+from design_brief import _safe_round
 
 HERE = Path(__file__).resolve().parent
 BOARDS_DIR = HERE / "boards"
@@ -226,10 +225,10 @@ def _tool_score_custom_smiles(smiles_list: list[str],
     clean = [{
         "smiles": r["smiles"], "core": B.core_of(r["smiles"]),
         "site": r.get("site") or "-", "subs": r.get("subs_named") or "-",
-        "HOMO_eV": round(float(r["HOMO_eV"]), 3) if r.get("HOMO_eV") not in (None, "") else None,
-        "dipole_D": round(float(r["dipole_D"]), 2) if r.get("dipole_D") not in (None, "") else None,
-        "SA": r.get("SA"), "MW": r.get("MW"), "logP": r.get("logP"),
-        "sim_max": r.get("sim_max"), "nearest_known": r.get("nearest_known"),
+        "HOMO_eV": _safe_round(r.get("HOMO_eV"), 3),
+        "dipole_D": _safe_round(r.get("dipole_D") if r.get("dipole_D") not in (None, "") else r.get("dipole_xtb_D"), 2),
+        "SA": _safe_round(r.get("SA"), 2), "MW": _safe_round(r.get("MW"), 1), "logP": _safe_round(r.get("logP"), 2),
+        "sim_max": _safe_round(r.get("sim_max"), 3), "nearest_known": r.get("nearest_known"),
         "homo_ood": bool(r.get("homo_ood")),
         "metric_source": r.get("metric_source") or "surrogate_pred",
         "dft_source": r.get("dft_source") or "",
@@ -255,7 +254,13 @@ def _tool_search_ref_kb(query: str = "", smiles: str | None = None, top_k: int =
     rows = [{
         "name": x["name"], "backbone": x["backbone"] or "-", "anchor": x["anchor"] or "-",
         "n_devices": x["n_devices"], "pce_median": x["pce_median"], "pce_best": x["pce_best"],
-        "HOMO_eV": x.get("HOMO_eV"), "SA": x.get("SA"), "logP": x.get("logP"),
+        "architecture": x.get("architecture", "single_junction"),
+        "above_sq_limit": bool(x.get("above_sq_limit", False)),
+        "HOMO_eV": _safe_round(x.get("HOMO_eV"), 3),
+        "dipole_D": _safe_round(x.get("dipole_D") if x.get("dipole_D") not in (None, "") else x.get("dipole_xtb_D"), 2),
+        "SA": _safe_round(x.get("SA"), 2), "logP": _safe_round(x.get("logP"), 2),
+        "metric_source": x.get("metric_source") or "surrogate_pred",
+        "dft_source": x.get("dft_source") or "",
         "smiles": x["smiles"],
     } for x in hits[:max(1, min(top_k, 15))]]
     out["matches"] = rows
@@ -436,9 +441,12 @@ class AgentState(TypedDict):
 
 
 def run_agent_turn(history: list[dict], user_text: str, active_cid: str | None = None,
-                   model: str = "step-5", base_url: str = "https://api.openai.com",
+                   model: str = "step-5", base_url: str = "https://co.air-outer.com",
                    api_key: str = "", no_proxy: bool = True, max_steps: int = 6) -> dict:
     """用 LangGraph 执行一轮完整的多步工具调用对话，返回 reply + tool_logs + artifacts。"""
+    from langgraph.graph import END, StateGraph
+    from openai import OpenAI
+
     key = (api_key or os.environ.get("PEROV_LLM_KEY") or os.environ.get("OPENAI_API_KEY") or "").strip()
     if not key:
         return {

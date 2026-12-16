@@ -170,6 +170,9 @@ export const GlassDrawer: React.FC<Props> = ({
     }
   }
 
+  const clampNum = (v: number, lo: number, hi: number, digits = 2) =>
+    Number(Math.min(hi, Math.max(lo, v)).toFixed(digits))
+
   const handleDownload = async (fmt: 'csv' | 'sdf') => {
     if (!shortlist.length || exportingFmt) return
     setExportingFmt(fmt)
@@ -194,7 +197,7 @@ export const GlassDrawer: React.FC<Props> = ({
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            {cores.length || 19}核
+            主要骨架
           </button>
           <button
             onClick={() => onTabChange('shortlist')}
@@ -243,7 +246,7 @@ export const GlassDrawer: React.FC<Props> = ({
         {tab === 'cores' && (
           <div className="space-y-3">
             <div className="text-xs text-slate-500 leading-relaxed">
-              全部 {cores.length || 19} 个母核均已完成统一 B3LYP/def2-SVP 基准计算。点选任意母核即可设定链长与取代模式并直接生成。
+              主要骨架库（共 {cores.length || 19} 个）均已完成统一 B3LYP/def2-SVP 基准计算。点选任意骨架即可设定链长与取代模式并直接生成。
             </div>
             <CorePickerGrid cores={cores} compact onLaunchCore={onLaunchCore} />
           </div>
@@ -672,10 +675,18 @@ export const GlassDrawer: React.FC<Props> = ({
                         min={-6.8}
                         max={-4.5}
                         step={0.01}
-                        value={brief.perovskite_vbm}
-                        onChange={(e) => {
+                        defaultValue={brief.perovskite_vbm}
+                        key={`vbm_${brief.perovskite_vbm}`}
+                        onBlur={(e) => {
                           const v = parseFloat(e.target.value)
-                          if (Number.isFinite(v)) onBriefChange({ ...brief, perovskite_vbm: Number(v.toFixed(2)) })
+                          if (Number.isFinite(v)) {
+                            onBriefChange({ ...brief, perovskite_vbm: clampNum(v, -6.8, -4.5, 2) })
+                          } else {
+                            e.target.value = String(brief.perovskite_vbm)
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
                         }}
                         className="w-20 px-2 py-0.5 text-right text-xs font-mono font-semibold text-[#0B57D0] rounded-md border border-slate-200 bg-[#F7F9FB]"
                       />
@@ -688,7 +699,7 @@ export const GlassDrawer: React.FC<Props> = ({
                     max={-4.5}
                     step={0.01}
                     value={brief.perovskite_vbm}
-                    onChange={(e) => onBriefChange({ ...brief, perovskite_vbm: Number(parseFloat(e.target.value).toFixed(2)) })}
+                    onChange={(e) => onBriefChange({ ...brief, perovskite_vbm: clampNum(parseFloat(e.target.value), -6.8, -4.5, 2) })}
                     className="w-full accent-[#0B57D0]"
                   />
                   <div className="text-[11px] font-mono text-slate-400 mt-0.5">
@@ -701,12 +712,15 @@ export const GlassDrawer: React.FC<Props> = ({
                     <label className="block text-[11px] text-slate-500 mb-1">偶极下限 (D)</label>
                     <input
                       type="number"
+                      min={0}
+                      max={8}
                       step={0.2}
                       defaultValue={brief.dipole_min}
                       key={`dmin_${brief.dipole_min}`}
                       onBlur={(e) => {
                         const v = parseFloat(e.target.value)
-                        if (Number.isFinite(v)) onBriefChange({ ...brief, dipole_min: v })
+                        if (Number.isFinite(v)) onBriefChange({ ...brief, dipole_min: clampNum(v, 0, 8, 2) })
+                        else e.target.value = String(brief.dipole_min)
                       }}
                       className="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border border-slate-200 bg-[#F7F9FB]"
                     />
@@ -715,12 +729,15 @@ export const GlassDrawer: React.FC<Props> = ({
                     <label className="block text-[11px] text-slate-500 mb-1">偶极上限 (D)</label>
                     <input
                       type="number"
+                      min={0}
+                      max={10}
                       step={0.2}
                       defaultValue={brief.dipole_max}
                       key={`dmax_${brief.dipole_max}`}
                       onBlur={(e) => {
                         const v = parseFloat(e.target.value)
-                        if (Number.isFinite(v)) onBriefChange({ ...brief, dipole_max: v })
+                        if (Number.isFinite(v)) onBriefChange({ ...brief, dipole_max: clampNum(v, 0, 10, 2) })
+                        else e.target.value = String(brief.dipole_max)
                       }}
                       className="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border border-slate-200 bg-[#F7F9FB]"
                     />
@@ -732,12 +749,15 @@ export const GlassDrawer: React.FC<Props> = ({
                     <label className="block text-[11px] text-slate-500 mb-1">logP 下限</label>
                     <input
                       type="number"
+                      min={-2}
+                      max={8}
                       step={0.2}
                       defaultValue={brief.logp_min}
                       key={`lpmin_${brief.logp_min}`}
                       onBlur={(e) => {
                         const v = parseFloat(e.target.value)
-                        if (Number.isFinite(v)) onBriefChange({ ...brief, logp_min: v })
+                        if (Number.isFinite(v)) onBriefChange({ ...brief, logp_min: clampNum(v, -2, 8, 2) })
+                        else e.target.value = String(brief.logp_min)
                       }}
                       className="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border border-slate-200 bg-[#F7F9FB]"
                     />
@@ -746,12 +766,15 @@ export const GlassDrawer: React.FC<Props> = ({
                     <label className="block text-[11px] text-slate-500 mb-1">logP 上限</label>
                     <input
                       type="number"
+                      min={-1}
+                      max={10}
                       step={0.2}
                       defaultValue={brief.logp_max}
                       key={`lpmax_${brief.logp_max}`}
                       onBlur={(e) => {
                         const v = parseFloat(e.target.value)
-                        if (Number.isFinite(v)) onBriefChange({ ...brief, logp_max: v })
+                        if (Number.isFinite(v)) onBriefChange({ ...brief, logp_max: clampNum(v, -1, 10, 2) })
+                        else e.target.value = String(brief.logp_max)
                       }}
                       className="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border border-slate-200 bg-[#F7F9FB]"
                     />
@@ -777,12 +800,13 @@ export const GlassDrawer: React.FC<Props> = ({
                       type="number"
                       step={0.1}
                       min={1.5}
-                      max={4.5}
+                      max={5.0}
                       defaultValue={brief.sa_max}
                       key={`sa_${brief.sa_max}`}
                       onBlur={(e) => {
                         const v = parseFloat(e.target.value)
-                        if (Number.isFinite(v)) onBriefChange({ ...brief, sa_max: v })
+                        if (Number.isFinite(v)) onBriefChange({ ...brief, sa_max: clampNum(v, 1.5, 5.0, 2) })
+                        else e.target.value = String(brief.sa_max)
                       }}
                       className="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border border-slate-200 bg-[#F7F9FB]"
                     />

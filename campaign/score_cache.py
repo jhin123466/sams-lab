@@ -21,8 +21,20 @@ PHYS_COLS = (
 )
 
 
+def _canon_smi(smiles: str) -> str:
+    s = (smiles or "").strip()
+    if not s:
+        return ""
+    try:
+        from rdkit import Chem
+        m = Chem.MolFromSmiles(s)
+        return Chem.MolToSmiles(m, canonical=True) if m is not None else s
+    except Exception:                                 # noqa: BLE001
+        return s
+
+
 def _key(backend: str, model_version: str, smiles: str) -> str:
-    return f"{backend}|{model_version}|{smiles}"
+    return f"{backend}|{model_version}|{_canon_smi(smiles)}"
 
 
 def load(path: Path = CACHE) -> dict:
@@ -47,7 +59,7 @@ def get_many(smiles_list: list[str], backend: str, model_version: str,
     db = load(path)
     hits, misses = {}, []
     for s in smiles_list:
-        rec = db.get(_key(backend, model_version, s))
+        rec = db.get(_key(backend, model_version, s)) or db.get(f"{backend}|{model_version}|{s}")
         if isinstance(rec, dict) and rec.get("HOMO_eV") not in (None, ""):
             row = {"smiles": s, "error": "", "backend": backend, "cached": True}
             for c in PHYS_COLS:

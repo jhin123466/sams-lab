@@ -1,6 +1,6 @@
 """janus_generate — 正向生成：固定核 × 白名单取代基的枚举（JANUS 的 P2 主线）。
 
-为什么不直接调 `run_janus_fc_v3.py`：那条是 GA，要 TM + MACE 权重和 GPU（在远端 GPU 节点上）。
+为什么不直接调 `run_janus_fc_v3.py`：那条是 GA，要 TM + MACE 权重和 GPU（在 liu 上）。
 这个 skill 只封**枚举**——纯 RDKit、无模型、无 GPU、结果确定，
 也就是项目自己定的主线（"枚举为主，GA 只做局部精修"）。
 
@@ -10,7 +10,7 @@
 **learn_source 同时定义搜索空间。** 白名单从它学（`learn_whitelists`），
 改它就是改空间，而且不会报错——想扩空间只能改它，不要绕。
 
-    GA（局部精修）不在这里：用 `janusfc.runner`，在远端 GPU 节点上跑。
+    GA（局部精修）不在这里：用 `janusfc.runner`，在 liu 上跑。
 """
 from __future__ import annotations
 

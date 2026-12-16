@@ -140,6 +140,7 @@ def run(rounds: int = 2, start: str = "goal_start.json", limit: int = 600,
         dft_budget = b["budget"].get("dft_jobs_left", 0)
         prev_out = (b["rounds"][-1].get("outcome") or {}) if b.get("rounds") else {}
         last_dft = {k: prev_out[k] for k in ("mae", "dft_offset", "n_dft") if prev_out.get(k) is not None}
+        prev_seen = {r.get("smiles") for r in B.read_pool(bpath) if r.get("smiles")} if i > start_round else None
         try:
             r = decider.run_round({**cfg, "tag": f"{cid}_r{i}",
                                    "validate_strategy": validate_strategy}, goal, limit=lim,
@@ -148,7 +149,7 @@ def run(rounds: int = 2, start: str = "goal_start.json", limit: int = 600,
                                   playbook=b.get("playbook"),
                                   model_version=b["model_version"],
                                   dft_budget=dft_budget, stalled=stalled,
-                                  last_dft=last_dft, **(llm_kw or {}))
+                                  last_dft=last_dft, exclude_smiles=prev_seen, **(llm_kw or {}))
         except Exception as exc:                     # noqa: BLE001  一轮挂掉不能拖垮整个 campaign
             err = f"{type(exc).__name__}: {str(exc)[:200]}"
             B.record(b, {"action": "ERROR", "rationale": f"本轮异常: {err}",
@@ -182,6 +183,10 @@ def run(rounds: int = 2, start: str = "goal_start.json", limit: int = 600,
             cfg = build_cfg(scorer=scorer, extra_cores=new_cores, core_seed_file=core_sf)
             b["extra_cores"] = cfg["extra_cores"]
             b["constraints"]["seeds"] = cfg["seeds"]
+            if goal.get("allowed_cores"):
+                goal["allowed_cores"] = list(dict.fromkeys(list(goal["allowed_cores"]) + list(expanded_cores)))
+            if new_goal.get("allowed_cores"):
+                new_goal["allowed_cores"] = list(dict.fromkeys(list(new_goal["allowed_cores"]) + list(expanded_cores)))
         decision = {
             "action": "EXPAND_CORES" if expanded_cores else ("RECONFIGURE" if patch else "SEARCH"),
             "rationale": prop.get("why") or "⑤ 没提改动，保持配置继续出货",
@@ -279,7 +284,7 @@ if __name__ == "__main__":
     ap.add_argument("--cmd", help="cmd backend 的命令行")
     ap.add_argument("--api-path", help="file backend 的 verdict JSON 路径")
     ap.add_argument("--key", help="openai backend 的 API key（也可用环境变量）")
-    ap.add_argument("--base-url", help="openai 兼容端点，如 https://api.openai.com")
+    ap.add_argument("--base-url", help="openai 兼容端点，如 https://co.air-outer.com")
     ap.add_argument("--validate", type=int, default=0,
                     help="本轮送 G16 验证几个（0 = 不验证）")
     ap.add_argument("--dft-basis", default="def2svp",

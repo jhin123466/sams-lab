@@ -68,12 +68,12 @@ export const CorePickerGrid: React.FC<Props> = ({ cores, compact = false, onLaun
                   )}
                 </div>
                 <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 font-mono text-[11px] text-slate-600 tabular-nums pt-0.5">
-                  <span>HOMO {homo !== null ? `${homo.toFixed(2)}` : '-'}</span>
-                  <span>μ {dip !== null ? `${dip.toFixed(2)}D` : '-'}</span>
-                  <span>LUMO {c.dft_lumo_eV !== null ? `${c.dft_lumo_eV.toFixed(2)}` : '-'}</span>
-                  <span>Gap {c.dft_gap_eV !== null ? `${c.dft_gap_eV.toFixed(2)}` : '-'}</span>
+                  <span>HOMO {homo != null && Number.isFinite(homo) ? `${homo.toFixed(2)}` : '-'}</span>
+                  <span>μ {dip != null && Number.isFinite(dip) ? `${dip.toFixed(2)}D` : '-'}</span>
+                  <span>LUMO {c.dft_lumo_eV != null && Number.isFinite(c.dft_lumo_eV) ? `${c.dft_lumo_eV.toFixed(2)}` : '-'}</span>
+                  <span>Gap {c.dft_gap_eV != null && Number.isFinite(c.dft_gap_eV) ? `${c.dft_gap_eV.toFixed(2)}` : '-'}</span>
                 </div>
-                {c.bare_sa !== null && c.bare_sa !== undefined && (
+                {c.bare_sa != null && Number.isFinite(c.bare_sa) && (
                   <div className="font-mono text-[10px] text-slate-400">裸核 SA {c.bare_sa.toFixed(2)}</div>
                 )}
               </div>

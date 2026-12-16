@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { AlertTriangle, Box, Check, Copy, Cpu, FlaskConical, Star, Wand2 } from 'lucide-react'
+import { AlertTriangle, Box, Check, Copy, Cpu, FlaskConical, Star, Wand2, Zap } from 'lucide-react'
 import type { MoleculeItem } from '../types'
 import { EnergyAlignmentBar } from './EnergyAlignmentBar'
 
@@ -11,6 +11,7 @@ interface Props {
   onCheckRetro: (smiles: string) => void
   onRefine: (item: MoleculeItem) => void
   onRunFastDft?: (item: MoleculeItem) => void
+  onPredictDevice?: (item: MoleculeItem) => void
   onView3D?: (item: MoleculeItem) => void
 }
 
@@ -42,6 +43,7 @@ export const MoleculeCard: React.FC<Props> = ({
   onCheckRetro,
   onRefine,
   onRunFastDft,
+  onPredictDevice,
   onView3D,
 }) => {
   const [copied, setCopied] = useState(false)
@@ -166,7 +168,7 @@ export const MoleculeCard: React.FC<Props> = ({
           <div className="rounded-lg bg-[#F7F9FB] border border-slate-200/70 px-2 py-1.5">
             <div className="text-[10px] text-slate-400 uppercase tracking-wide">HOMO</div>
             <div className="font-mono text-[12px] font-semibold text-slate-900 tabular-nums">
-              {item.HOMO_eV !== null ? item.HOMO_eV.toFixed(2) : '-'}
+              {item.HOMO_eV != null && Number.isFinite(item.HOMO_eV) ? item.HOMO_eV.toFixed(2) : '-'}
             </div>
             <span className={`inline-block mt-0.5 text-[10px] px-1 rounded border ${badgeStyle(st?.homo)}`}>
               {statusLabel[st?.homo || 'missing']}
@@ -176,7 +178,7 @@ export const MoleculeCard: React.FC<Props> = ({
           <div className="rounded-lg bg-[#F7F9FB] border border-slate-200/70 px-2 py-1.5">
             <div className="text-[10px] text-slate-400 uppercase tracking-wide">偶极 D</div>
             <div className="font-mono text-[12px] font-semibold text-slate-900 tabular-nums">
-              {item.dipole_D !== null ? item.dipole_D.toFixed(2) : '-'}
+              {item.dipole_D != null && Number.isFinite(item.dipole_D) ? item.dipole_D.toFixed(2) : '-'}
             </div>
             <span className={`inline-block mt-0.5 text-[10px] px-1 rounded border ${badgeStyle(st?.dipole)}`}>
               {statusLabel[st?.dipole || 'missing']}
@@ -186,7 +188,7 @@ export const MoleculeCard: React.FC<Props> = ({
           <div className="rounded-lg bg-[#F7F9FB] border border-slate-200/70 px-2 py-1.5">
             <div className="text-[10px] text-slate-400 uppercase tracking-wide">logP</div>
             <div className="font-mono text-[12px] font-semibold text-slate-900 tabular-nums">
-              {item.logP !== null ? item.logP.toFixed(2) : '-'}
+              {item.logP != null && Number.isFinite(item.logP) ? item.logP.toFixed(2) : '-'}
             </div>
             <span className={`inline-block mt-0.5 text-[10px] px-1 rounded border ${badgeStyle(st?.logP)}`}>
               {statusLabel[st?.logP || 'missing']}
@@ -196,7 +198,7 @@ export const MoleculeCard: React.FC<Props> = ({
           <div className="rounded-lg bg-[#F7F9FB] border border-slate-200/70 px-2 py-1.5">
             <div className="text-[10px] text-slate-400 uppercase tracking-wide">SA</div>
             <div className="font-mono text-[12px] font-semibold text-slate-900 tabular-nums">
-              {item.SA !== null ? item.SA.toFixed(2) : '-'}
+              {item.SA != null && Number.isFinite(item.SA) ? item.SA.toFixed(2) : '-'}
             </div>
             <span className={`inline-block mt-0.5 text-[10px] px-1 rounded border ${badgeStyle(st?.sa)}`}>
               {statusLabel[st?.sa || 'missing']}
@@ -204,14 +206,14 @@ export const MoleculeCard: React.FC<Props> = ({
           </div>
         </div>
 
-        {item.LUMO_eV !== undefined && item.LUMO_eV !== null && (
+        {item.LUMO_eV != null && Number.isFinite(item.LUMO_eV) && (
           <div className="text-[11px] text-[#0F766E] font-mono bg-[#E6F7F5]/60 border border-[#99F6E4]/60 rounded-lg px-2 py-1 flex items-center justify-between gap-2">
             <span>
               LUMO {item.LUMO_eV.toFixed(2)} eV
-              {item.gap_eV !== undefined && item.gap_eV !== null ? ` · Gap ${item.gap_eV.toFixed(2)} eV` : ''}
+              {item.gap_eV != null && Number.isFinite(item.gap_eV) ? ` · Gap ${item.gap_eV.toFixed(2)} eV` : ''}
             </span>
             <span className="text-[10px] text-[#0F766E]/80">
-              {item.from_cache ? '真值缓存' : item.wall_s !== undefined ? `PySCF ${item.wall_s}s` : 'PySCF'}
+              {item.from_cache ? '真值缓存' : item.wall_s != null ? `PySCF ${item.wall_s}s` : 'PySCF'}
             </span>
           </div>
         )}
@@ -246,6 +248,16 @@ export const MoleculeCard: React.FC<Props> = ({
             >
               <Box className="w-3.5 h-3.5" />
               3D
+            </button>
+          )}
+          {onPredictDevice && (
+            <button
+              onClick={() => onPredictDevice(item)}
+              className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-lg bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE] hover:bg-[#DBEAFE] transition-colors cursor-pointer"
+              title="运行分子 → 器件多尺度物理评估（1D-PDD PDE + 界面诊断徽章）"
+            >
+              <Zap className="w-3.5 h-3.5" />
+              器件
             </button>
           )}
           {!isDft && onRunFastDft && (

@@ -27,6 +27,7 @@ import {
   updateSessionShortlist,
 } from './api'
 import { CorePickerGrid } from './components/CorePickerGrid'
+import { DevicePhysicsCard } from './components/DevicePhysicsCard'
 import { GlassDrawer, type DrawerTab } from './components/GlassDrawer'
 import { MechanismCard } from './components/MechanismCard'
 import { Mol3DModal } from './components/Mol3DModal'
@@ -37,6 +38,8 @@ import type {
   ConversationThread,
   CoreBenchmark,
   DesignBrief,
+  DeviceCalibrationSummary,
+  DevicePVItem,
   MechanismMatch,
   ModelProfile,
   MoleculeItem,
@@ -56,15 +59,16 @@ const DEFAULT_BRIEF: DesignBrief = {
 }
 
 const TOOL_LABELS: Record<string, string> = {
-  list_core_benchmarks: '加载 19 核真 DFT 基准性质表',
+  list_core_benchmarks: '加载主要骨架真 DFT 基准性质表',
   quick_design: '检索 269 文献库与 821 真 DFT 库',
   explore_sams: '执行多核批量探索与物理打分',
   stepwise_design: '按选定母核生成并计算候选分子',
   score_smiles: '计算指定 SMILES 物理指标',
   check_synthesizability: '显式图拓扑与合成可行性审查',
   search_ref_kb: '查询 269 只读文献库',
-  search_mechanism_kb: '检索 439 篇文献机理知识库',
+  search_mechanism_kb: '检索 440 篇文献机理知识库',
   run_fast_dft: '运行本机 PySCF 快速真 DFT 单点',
+  predict_device_pv: '分子 → 器件多尺度物理评估 (1D-PDD)',
 }
 
 const TOOL_ROLES: Record<string, { label: string; cls: string }> = {
@@ -75,8 +79,42 @@ const TOOL_ROLES: Record<string, { label: string; cls: string }> = {
   score_smiles: { label: '专用图模型 · TM+MACE', cls: 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]' },
   check_synthesizability: { label: '物理约束 + 逆合成', cls: 'bg-[#FEF3C7] text-[#B45309] border-[#FDE68A]' },
   search_ref_kb: { label: '只读文献参考', cls: 'bg-slate-100 text-slate-600 border-slate-200' },
-  search_mechanism_kb: { label: '文献机理库 · 439篇', cls: 'bg-[#F5F3FF] text-[#6D28D9] border-[#DDD6FE]' },
+  search_mechanism_kb: { label: '文献机理库 · 440篇', cls: 'bg-[#F5F3FF] text-[#6D28D9] border-[#DDD6FE]' },
   run_fast_dft: { label: '第一性原理 · PySCF', cls: 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]' },
+  predict_device_pv: { label: '器件物理 · 1D-PDD', cls: 'bg-[#EFF6FF] text-[#0B57D0] border-[#BFDBFE]' },
+}
+
+const summarizeToolsForHistory = (tools?: ToolEvent[]): string => {
+  if (!tools || tools.length === 0) return ''
+  const lines: string[] = []
+  for (const t of tools) {
+    if (t.status !== 'done' || !t.data) continue
+    const d = t.data as Record<string, unknown>
+    const lists: [string, unknown[]][] = []
+    if (Array.isArray(d.top_molecules)) lists.push([t.name, d.top_molecules])
+    if (Array.isArray(d.literature_matches)) lists.push(['269文献', d.literature_matches])
+    if (Array.isArray(d.dft_library_matches)) lists.push(['821DFT库', d.dft_library_matches])
+    if (Array.isArray(d.scored)) lists.push(['score_smiles', d.scored])
+    if (Array.isArray(d.items) && (t.name === 'run_fast_dft' || t.name === 'predict_device_pv')) {
+      lists.push([t.name, d.items])
+    }
+    if (Array.isArray(d.matches) && t.name === 'search_ref_kb') {
+      lists.push(['search_ref_kb', d.matches])
+    }
+    for (const [tag, arr] of lists) {
+      for (const raw of arr.slice(0, 6)) {
+        if (!raw || typeof raw !== 'object') continue
+        const it = raw as Record<string, unknown>
+        if (it.error || typeof it.smiles !== 'string' || !it.smiles) continue
+        const nm = it.name || it.core || it.backbone || 'SAM'
+        const rk = it.rank ? `#${it.rank} ` : ''
+        const homo = typeof it.HOMO_eV === 'number' ? ` HOMO=${it.HOMO_eV.toFixed(2)}` : ''
+        lines.push(`- [${tag}] ${rk}${String(nm)}${homo} SMILES=${it.smiles}`)
+      }
+    }
+  }
+  if (!lines.length) return ''
+  return `\n\n[工具返回分子记忆（供后续轮直接引用 SMILES，不必向用户复述）：\n${lines.slice(0, 12).join('\n')}]`
 }
 
 const stripBulkyTools = (msgs: ChatMessage[]): ChatMessage[] =>
@@ -225,7 +263,16 @@ export default function App() {
         const byId = new Map(prev.map((p) => [p.id, p]))
         const merged: ModelProfile[] = ms.map((m) => {
           const old = byId.get(m.id)
-          if (old) return { ...old, configured: m.configured, builtin: true }
+          if (old) {
+            const sameHost = (() => {
+              try {
+                return new URL(old.base_url).hostname === new URL(m.base_url).hostname
+              } catch {
+                return old.base_url === m.base_url
+              }
+            })()
+            return { ...old, configured: sameHost ? m.configured : false, builtin: true }
+          }
           return {
             id: m.id,
             label: m.label,
@@ -282,39 +329,48 @@ export default function App() {
     else localStorage.removeItem('sams_session_id_v1')
   }, [sessionId])
 
+  const persistThreadNow = (
+    curMessages: ChatMessage[],
+    curShortlist: MoleculeItem[],
+    curSessionId: string | null,
+    curThreadId: string,
+  ) => {
+    try {
+      const slim = stripBulkyTools(curMessages)
+      localStorage.setItem('sams_messages_v1', JSON.stringify(slim))
+      localStorage.setItem('sams_active_thread_v1', curThreadId)
+      if (slim.length > 0) {
+        const firstUser = slim.find((m) => m.role === 'user')?.content || '新设计对话'
+        const title = firstUser.replace(/[`#*_]/g, '').trim().slice(0, 34)
+        setThreads((prev) => {
+          const rest = prev.filter((t) => t.id !== curThreadId)
+          const cur: ConversationThread = {
+            id: curThreadId,
+            title,
+            updatedAt: Date.now(),
+            messages: slim,
+            sessionId: curSessionId,
+            shortlist: curShortlist,
+          }
+          const next = [cur, ...rest].slice(0, 20)
+          try {
+            localStorage.setItem('sams_threads_v1', JSON.stringify(next))
+          } catch {
+            // ignore quota
+          }
+          return next
+        })
+      }
+    } catch {
+      // ignore quota
+    }
+  }
+
   useEffect(() => {
     // 流式输出过程中跳过同步序列化，结束后防抖落盘以消除卡顿与配额抖动
     if (isStreaming) return
     const timer = window.setTimeout(() => {
-      try {
-        const slim = stripBulkyTools(messages)
-        localStorage.setItem('sams_messages_v1', JSON.stringify(slim))
-        localStorage.setItem('sams_active_thread_v1', activeThreadId)
-        if (slim.length > 0) {
-          const firstUser = slim.find((m) => m.role === 'user')?.content || '新设计对话'
-          const title = firstUser.replace(/[`#*_]/g, '').trim().slice(0, 34)
-          setThreads((prev) => {
-            const rest = prev.filter((t) => t.id !== activeThreadId)
-            const cur: ConversationThread = {
-              id: activeThreadId,
-              title,
-              updatedAt: Date.now(),
-              messages: slim,
-              sessionId,
-              shortlist,
-            }
-            const next = [cur, ...rest].slice(0, 20)
-            try {
-              localStorage.setItem('sams_threads_v1', JSON.stringify(next))
-            } catch {
-              // ignore quota
-            }
-            return next
-          })
-        }
-      } catch {
-        // ignore quota
-      }
+      persistThreadNow(messages, shortlist, sessionId, activeThreadId)
     }, 500)
     return () => window.clearTimeout(timer)
   }, [messages, shortlist, sessionId, activeThreadId, isStreaming])
@@ -389,7 +445,10 @@ export default function App() {
       createdAt: Date.now() + 1,
     }
 
-    const historyPayload = [...messages, userMsg].map((m) => ({ role: m.role, content: m.content }))
+    const historyPayload = [...messages, userMsg].map((m) => ({
+      role: m.role,
+      content: m.role === 'assistant' ? `${m.content}${summarizeToolsForHistory(m.tools)}` : m.content,
+    }))
     setMessages((prev) => [...prev, userMsg, assistantMsg])
     if (!textOverride) setInput('')
     setIsStreaming(true)
@@ -406,7 +465,7 @@ export default function App() {
       await streamChat(
         {
           messages: historyPayload,
-          model: activeProfile?.model || 'deepseek-v4.1-flash:1017',
+          model: activeProfile?.model || 'deepseek-chat',
           provider: activeProfile?.provider || 'openai',
           baseUrl: activeProfile?.base_url || '',
           apiKey: activeProfile?.api_key || '',
@@ -491,6 +550,15 @@ export default function App() {
         updateAssistant((m) => ({ ...m, content: `${m.content}\n\n> ⚠️ 请求中断：${(err as Error).message}` }))
       }
     } finally {
+      updateAssistant((m) => {
+        if (!m.tools || !m.tools.some((t) => t.status === 'running')) return m
+        return {
+          ...m,
+          tools: m.tools.map((t) =>
+            t.status === 'running' ? { ...t, status: 'error', data: { error: '请求已中止' } } : t,
+          ),
+        }
+      })
       setIsStreaming(false)
       abortRef.current = null
     }
@@ -517,13 +585,16 @@ export default function App() {
     if (picked.length === 0) return
     const smiTxt = picked.map((s) => `\`${s}\``).join('、')
     sendMessage(
-      `请对 ${smiTxt} 调用 check_synthesizability，结合 SA、结构风险标与显式分子图拓扑给出简洁的合成可行性分级和 2–4 步关键偶联路线推断。`,
+      `请对 ${smiTxt} 调用 check_synthesizability，结合 SA、结构风险标与结构化断键摘要给出简洁的合成可行性分级和 2–4 步关键偶联路线推断。`,
     )
   }
 
   const handleNewChat = () => {
     abortRef.current?.abort()
     setIsStreaming(false)
+    if (messages.length > 0) {
+      persistThreadNow(messages, shortlist, sessionId, activeThreadId)
+    }
     setActiveThreadId(`th_${Date.now().toString(36)}`)
     setMessages([])
     setSessionId(null)
@@ -536,6 +607,9 @@ export default function App() {
     if (!th) return
     abortRef.current?.abort()
     setIsStreaming(false)
+    if (id !== activeThreadId && messages.length > 0) {
+      persistThreadNow(messages, shortlist, sessionId, activeThreadId)
+    }
     setActiveThreadId(th.id)
     setMessages(th.messages || [])
     setSessionId(th.sessionId || null)
@@ -562,8 +636,8 @@ export default function App() {
   }
 
   const handleRefineMolecule = (item: MoleculeItem) => {
-    const homoStr = item.HOMO_eV !== null ? `HOMO ${item.HOMO_eV.toFixed(2)} eV` : ''
-    const dipStr = item.dipole_D !== null ? `偶极 ${item.dipole_D.toFixed(2)} D` : ''
+    const homoStr = item.HOMO_eV != null && Number.isFinite(item.HOMO_eV) ? `HOMO ${item.HOMO_eV.toFixed(2)} eV` : ''
+    const dipStr = item.dipole_D != null && Number.isFinite(item.dipole_D) ? `偶极 ${item.dipole_D.toFixed(2)} D` : ''
     const meta = [item.core, homoStr, dipStr].filter(Boolean).join('，')
     setInput(`基于候选分子 \`${item.smiles}\`（${meta}）：请帮我微调取代基或位点以 `)
     setDrawerOpen(false)
@@ -579,6 +653,13 @@ export default function App() {
     )
   }
 
+  const handlePredictDevice = (item: MoleculeItem) => {
+    const label = item.name ? `${item.name}（${item.core}）` : item.core
+    sendMessage(
+      `请调用 predict_device_pv（1D-PDD 偏微分方程）评估 ${label}（SMILES: \`${item.smiles}\`）在当前钙钛矿 VBM=${brief.perovskite_vbm} eV 下的 Voc/Jsc/FF/PCE、空穴势垒 Φ_b 与界面诊断徽章。`,
+    )
+  }
+
   const renderToolArtifact = (t: ToolEvent) => {
     if (!t.data) return null
     const d = t.data
@@ -587,7 +668,7 @@ export default function App() {
       return (
         <div className="my-2.5 rounded-2xl bg-white border border-[#E4E9F0] p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
           <div className="text-xs font-semibold text-slate-800 mb-2.5 flex items-center justify-between">
-            <span>{cores.length || 19} 个母核基准参考（点击选核直接生成）</span>
+            <span>主要骨架基准参考（共 {cores.length || 19} 个 · 点击直接生成）</span>
             <span className="font-mono text-[11px] text-slate-400">B3LYP/def2-SVP</span>
           </div>
           <CorePickerGrid cores={d.cores as CoreBenchmark[]} onLaunchCore={handleLaunchCore} />
@@ -615,7 +696,7 @@ export default function App() {
                     onTogglePin={handleTogglePin}
                     onCheckRetro={(s) => handleCheckRetroDirect([s])}
                     onRefine={handleRefineMolecule}
-                    onRunFastDft={handleRunFastDft}
+                    onRunFastDft={handleRunFastDft} onPredictDevice={handlePredictDevice}
                     onView3D={setMol3dTarget}
                   />
                 ))}
@@ -637,7 +718,7 @@ export default function App() {
                     onTogglePin={handleTogglePin}
                     onCheckRetro={(s) => handleCheckRetroDirect([s])}
                     onRefine={handleRefineMolecule}
-                    onRunFastDft={handleRunFastDft}
+                    onRunFastDft={handleRunFastDft} onPredictDevice={handlePredictDevice}
                     onView3D={setMol3dTarget}
                   />
                 ))}
@@ -685,7 +766,7 @@ export default function App() {
                 onTogglePin={handleTogglePin}
                 onCheckRetro={(s) => handleCheckRetroDirect([s])}
                 onRefine={handleRefineMolecule}
-                onRunFastDft={handleRunFastDft}
+                onRunFastDft={handleRunFastDft} onPredictDevice={handlePredictDevice}
                 onView3D={setMol3dTarget}
               />
             ))}
@@ -720,7 +801,7 @@ export default function App() {
                   onTogglePin={handleTogglePin}
                   onCheckRetro={(s) => handleCheckRetroDirect([s])}
                   onRefine={handleRefineMolecule}
-                  onRunFastDft={handleRunFastDft}
+                  onRunFastDft={handleRunFastDft} onPredictDevice={handlePredictDevice}
                   onView3D={setMol3dTarget}
                 />
               ))}
@@ -760,7 +841,7 @@ export default function App() {
                     onTogglePin={handleTogglePin}
                     onCheckRetro={(s) => handleCheckRetroDirect([s])}
                     onRefine={handleRefineMolecule}
-                    onRunFastDft={handleRunFastDft}
+                    onRunFastDft={handleRunFastDft} onPredictDevice={handlePredictDevice}
                     onView3D={setMol3dTarget}
                   />
                 ))}
@@ -787,6 +868,115 @@ export default function App() {
             latencyMs={typeof d.latency_ms === 'number' ? d.latency_ms : undefined}
             totalCorpus={typeof d.total_corpus === 'number' ? d.total_corpus : undefined}
             notice={typeof d.notice === 'string' ? d.notice : undefined}
+          />
+        </div>
+      )
+    }
+
+    if (t.name === 'search_ref_kb' && Array.isArray(d.matches)) {
+      const rows = d.matches as {
+        name: string
+        backbone: string
+        anchor: string
+        n_devices: number
+        pce_median?: number | null
+        pce_best?: number | null
+        above_sq_limit?: boolean
+        HOMO_eV?: number | null
+        dipole_D?: number | null
+        SA?: number | null
+        logP?: number | null
+        metric_source?: string
+        smiles: string
+      }[]
+      const nearest = d.nearest as { nearest_known?: string; sim_max?: number | null } | undefined
+      return (
+        <div className="my-2.5 rounded-xl border border-[#E4E9F0] bg-white overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <div className="px-3.5 py-2 border-b border-slate-100 bg-[#FAFCFE] flex items-center justify-between gap-2 text-[11px]">
+            <span className="font-semibold text-slate-800">269 只读文献库检索结果（统一 B3LYP/def2-SVP 真 DFT 优先）</span>
+            {nearest?.nearest_known && (
+              <span className="font-mono text-[10px] text-[#0B57D0]">最似文献：{nearest.nearest_known}</span>
+            )}
+          </div>
+          {rows.length > 0 ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-[11px]">
+                <thead>
+                  <tr className="border-b border-slate-100 bg-slate-50/60 text-[10px] font-mono text-slate-500">
+                    <th className="py-1.5 px-3">分子 / 母核</th>
+                    <th className="py-1.5 px-2 text-right">器件数</th>
+                    <th className="py-1.5 px-2 text-right">PCE 中位/最高</th>
+                    <th className="py-1.5 px-2 text-right">HOMO (eV)</th>
+                    <th className="py-1.5 px-2 text-right">偶极 (D)</th>
+                    <th className="py-1.5 px-2 text-right">SA / logP</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {rows.map((r, i) => {
+                    const isDft = (r.metric_source || '').startsWith('dft_')
+                    const overSq = Boolean(r.above_sq_limit || (r.pce_best != null && r.pce_best > 33.7))
+                    return (
+                      <tr key={`${r.smiles}_${i}`} className="hover:bg-[#FAFCFE]/80">
+                        <td className="py-2 px-3">
+                          <div className="font-semibold text-slate-800 flex items-center gap-1.5 flex-wrap">
+                            <span>{r.name}</span>
+                            <span
+                              className={`text-[9px] font-mono px-1 rounded border ${
+                                isDft
+                                  ? 'bg-[#E6F7F5] text-[#0F766E] border-[#99F6E4]'
+                                  : 'bg-slate-100 text-slate-600 border-slate-200'
+                              }`}
+                            >
+                              {isDft ? 'DFT 真值' : '代理预测'}
+                            </span>
+                            {overSq && (
+                              <span className="text-[9px] font-mono px-1 rounded bg-amber-100 text-amber-800 border border-amber-300">
+                                叠层/超SQ限 (&gt;33.7%)
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] font-mono text-slate-400">
+                            {r.backbone} · {r.anchor}
+                          </div>
+                        </td>
+                        <td className="py-2 px-2 text-right font-mono text-slate-700">{r.n_devices}</td>
+                        <td className="py-2 px-2 text-right font-mono text-slate-700">
+                          {r.pce_median != null ? `${r.pce_median}%` : '-'} / {r.pce_best != null ? `${r.pce_best}%` : '-'}
+                        </td>
+                        <td className="py-2 px-2 text-right font-mono text-slate-900">
+                          {r.HOMO_eV != null && Number.isFinite(r.HOMO_eV) ? r.HOMO_eV.toFixed(2) : '-'}
+                        </td>
+                        <td className="py-2 px-2 text-right font-mono text-slate-700">
+                          {r.dipole_D != null && Number.isFinite(r.dipole_D) ? r.dipole_D.toFixed(2) : '-'}
+                        </td>
+                        <td className="py-2 px-2 text-right font-mono text-slate-600">
+                          {r.SA != null ? r.SA.toFixed(2) : '-'} / {r.logP != null ? r.logP.toFixed(2) : '-'}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="px-3.5 py-3 text-xs text-slate-500">未命中符合条件的文献分子。</div>
+          )}
+        </div>
+      )
+    }
+
+    if (t.name === 'predict_device_pv' && Array.isArray(d.items)) {
+      return (
+        <div className="my-2.5">
+          <DevicePhysicsCard
+            items={d.items as DevicePVItem[]}
+            substrate={typeof d.substrate === 'string' ? d.substrate : 'ITO'}
+            solver={typeof d.solver === 'string' ? d.solver : 'pdd'}
+            egEv={typeof d.eg_eV === 'number' ? d.eg_eV : undefined}
+            vbmEv={typeof d.pvsk_vbm_eV === 'number' ? d.pvsk_vbm_eV : undefined}
+            calibrated={Boolean(d.calibrated)}
+            calibration={(d.calibration as DeviceCalibrationSummary | null) || null}
+            note={typeof d.note === 'string' ? d.note : undefined}
           />
         </div>
       )
@@ -891,7 +1081,7 @@ export default function App() {
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white border border-[#E4E9F0] text-slate-700 hover:border-[#0B57D0]/50 hover:text-[#0B57D0] transition-colors cursor-pointer"
           >
             <Layers className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">{cores.length || 19} 核</span>
+            <span className="hidden sm:inline">主要骨架</span>
           </button>
 
           <button
@@ -975,7 +1165,7 @@ export default function App() {
                     ② 完整探索
                   </div>
                   <p className="text-xs text-slate-500 leading-relaxed">
-                    在 19 类母核 + 共轭片段空间自动批量寻优（新生成走代理预测并标明口径），直出 Top 候选卡片。
+                    在主要骨架 + 共轭片段空间自动批量寻优（新生成走代理预测并标明口径），直出 Top 候选卡片。
                   </p>
                 </button>
 
@@ -994,7 +1184,7 @@ export default function App() {
                     ③ 步进协同设计
                   </div>
                   <p className="text-xs text-slate-500 leading-relaxed">
-                    先看 19 核真 DFT 基准表自主选核、链长与取代模式，再每步出 10 个候选迭代沉淀 Shortlist。
+                    先看主要骨架真 DFT 基准表自选骨架、链长与取代模式，再每步出 10 个候选迭代沉淀 Shortlist。
                   </p>
                 </button>
 

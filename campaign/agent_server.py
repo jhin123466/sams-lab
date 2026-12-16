@@ -16,6 +16,7 @@ import json
 import math
 import os
 import sys
+import threading
 import uuid
 from pathlib import Path
 from typing import Literal, Optional
@@ -82,7 +83,14 @@ def _mol_png_url(smiles: str, size: tuple[int, int] = (420, 280), prefix: str = 
     if not out.is_file():
         rdDepictor.Compute2DCoords(mol)
         img = Draw.MolToImage(mol, size=size)
-        img.save(str(out))
+        tmp = out.with_suffix(f".{os.getpid()}.{uuid.uuid4().hex[:6]}.png.tmp")
+        try:
+            img.save(str(tmp), format="PNG")
+            os.replace(tmp, out)
+        except Exception:                             # noqa: BLE001
+            tmp.unlink(missing_ok=True)
+            if not out.is_file():
+                img.save(str(out))
     return f"/static/mols/{prefix}{h}.png"
 
 
@@ -108,6 +116,10 @@ def _pack_top_molecules(cid: str, top_n: int = 3, goal: Optional[dict] = None) -
     b = B.load(bp)
     g = goal or b.get("goal") or S.load_goal(HERE / "goal_start.json")
     pool = [r for r in B.read_pool(bp) if not r.get("error")]
+    # 先对全池统一应用真 DFT 优先层并按最新口径重算 fitness，再排序切 Top-N（避免代理误差把真 DFT 优解挤出前排）
+    for r in pool:
+        if DT.apply_to_row(r):
+            S.compose([r], g, source="xtb")
     pool.sort(key=lambda r: -float(r.get("fitness") or -1))
     top_n = max(1, min(top_n, 6))
 
@@ -118,8 +130,6 @@ def _pack_top_molecules(cid: str, top_n: int = 3, goal: Optional[dict] = None) -
         core = B.core_of(smi)
         if not r.get("nearest_known") and smi:
             r["nearest_known"] = ref_kb.nearest(smi).get("nearest_known", "")
-        if DT.apply_to_row(r):
-            S.compose([r], g, source="xtb")
         url = _mol_png_url(smi)
         picks.append(format_physical_item(r, g, rank=idx, core=core, image_url=url))
         if url:
@@ -141,6 +151,13 @@ _PA_SMARTS = Chem.MolFromSmarts("[PX4](=O)([OX2H])[OX2H]")
 _CA_SMARTS = Chem.MolFromSmarts("[CX3](=O)[OX2H]")
 _CA_ANION_SMARTS = Chem.MolFromSmarts("[CX3](=O)[O-]")
 _DFT_821_CACHE: Optional[list[dict]] = None
+_DFT_821_LOCK = threading.Lock()
+
+# 启动时预先注册扩展母核，防止先调 draw_molecules/mol_3d 时 board.core_of 将扩展核误缓存为 "?"
+try:
+    CR.register_cores()
+except Exception:                                     # noqa: BLE001
+    pass
 
 
 def _match_anchor(smi: str, anc_pref: str, anc_col: str = "") -> bool:
@@ -290,6 +307,35 @@ class FastDFTReq(DesignBrief):
     force: bool = Field(False, description="若已命中本地真 DFT 库是否强制重算（默认 False，直接秒回已有真值）")
 
 
+class DeviceCalibRecord(BaseModel):
+    smiles: str = Field(..., description="同实验室已测 SAM 的 SMILES")
+    name: Optional[str] = Field(None, description="可选分子名称")
+    Voc_V: float = Field(..., ge=0.4, le=1.5, description="实测开路电压 Voc (V)")
+    FF_pct: float = Field(..., ge=30.0, le=92.0, description="实测填充因子 FF (%)")
+    Jsc_mA_cm2: Optional[float] = Field(None, ge=5.0, le=45.0, description="可选实测短路电流密度 Jsc (mA/cm²)")
+    PCE_pct: Optional[float] = Field(None, ge=1.0, le=35.0, description="可选实测 PCE (%)")
+
+
+class DevicePVReq(DesignBrief):
+    smiles_list: list[str] = Field(..., description="要进行分子→器件多尺度物理评估的 SAM SMILES 列表（最多 10 个）")
+    names: list[str] = Field(default_factory=list, description="可选与 smiles_list 一一对应的分子名称")
+    eg_eV: float = Field(1.55, ge=1.15, le=2.10, description="目标钙钛矿带隙 Eg (eV)，默认 1.55")
+    substrate: Literal["ITO", "ITO/NiOx", "FTO"] = Field(
+        "ITO",
+        description="空穴侧衬底体系：ITO（裸导电玻璃，默认）| ITO/NiOx（连续 p 型 NiOx 缓冲层）| FTO",
+    )
+    solver: Literal["pdd"] = Field(
+        "pdd",
+        description="器件求解器：统一采用 1B 纯 Python 1D Scharfetter-Gummel PDD 偏微分方程（~0.5 s/分子）",
+    )
+    phi_cath_eV: float = Field(4.20, ge=3.60, le=4.80, description="电子传输层/阴极功函 (eV)，如 C60 约 4.20–4.24 eV")
+    control_jsc: Optional[float] = Field(None, ge=5.0, le=45.0, description="可选同实验室 Control 器件 Jsc (mA/cm²)，用于光学 f_eqe 对齐（不拟合 SAM）")
+    calibration_data: list[DeviceCalibRecord] = Field(
+        default_factory=list,
+        description="可选同实验室 >=3 个实测 SAM 数据；传入后仅拟合 3 个全局工艺常数（voc_shift/s_pin/R_s_ext）并输出严格留一法 LOSO 误差",
+    )
+
+
 class SearchKBReq(BaseModel):
     query: str = Field("", description="按分子名或母核检索，如 phenothiazine、carbazole、benzofurocarbazole")
     smiles: Optional[str] = Field(None, description="可选，计算该 SMILES 与 269 文献库的最大相似度")
@@ -387,7 +433,7 @@ def health():
     }
 
 
-@app.get("/tools/list_core_benchmarks", summary="获取 19 个母核的真 DFT 基准性质表与小画幅结构图")
+@app.get("/tools/list_core_benchmarks", summary="获取主要骨架的真 DFT 基准性质表与小画幅结构图")
 def list_core_benchmarks():
     """返回全部可用母核（含平面并环与非平面/非对称抗聚集核）的基准 HOMO/LUMO/Gap/偶极矩与小画幅缩略图，供步进设计由人自主选核。"""
     p = HERE / "data" / "core_dft_benchmarks.json"
@@ -441,7 +487,7 @@ def quick_design(req: QuickDesignReq):
     lit_db = ref_kb.merged_db()
     lit_rows = []
     for x in lit_db:
-        if core_kw and core_kw not in x["backbone"]:
+        if core_kw and core_kw not in (x.get("backbone") or "").lower():
             continue
         if not _match_anchor(x["smiles"], req.anchor, x["anchor"]):
             continue
@@ -492,7 +538,9 @@ def quick_design(req: QuickDesignReq):
                 hit = by_s.get(r["smiles"])
                 if hit and hit.get("dipole_xtb_D") not in (None, ""):
                     r["dipole_xtb_D"] = hit["dipole_xtb_D"]
-            S.compose(top_lit_slice, lit_goal, source="xtb")
+            lit_goal_filled = {**lit_goal, "dipole_mode": goal.get("dipole_mode", "gate")}
+            S.compose(top_lit_slice, lit_goal_filled, source="xtb")
+            lit_goal = lit_goal_filled
         except Exception:                             # noqa: BLE001
             pass
 
@@ -518,45 +566,47 @@ def quick_design(req: QuickDesignReq):
             )
         )
 
-    # 2) 检索 821 统一 B3LYP/def2-SVP DFT 库（首次内存预建真实 SA/logP/core/sim_max，绝不硬编码）
+    # 2) 检索 821 统一 B3LYP/def2-SVP DFT 库（首次加锁内存预建真实 SA/logP/core/sim_max，绝不硬编码）
     global _DFT_821_CACHE
     from janusfc import filter as _jf
     if _DFT_821_CACHE is None:
-        dft_csv = HERE / "data" / "tm_pass_821.csv"
-        cache_rows = []
-        if dft_csv.is_file():
-            with dft_csv.open(newline="", encoding="utf-8-sig") as fh:
-                for r in csv.DictReader(fh):
-                    smi = (r.get("smiles") or "").strip()
-                    if not smi:
-                        continue
-                    try:
-                        homo = float(r.get("dft_homo_eV") or "")
-                        dip = float(r.get("dft_dipole_D") or "")
-                    except ValueError:
-                        continue
-                    if not (math.isfinite(homo) and math.isfinite(dip)):
-                        continue
-                    mol = Chem.MolFromSmiles(smi)
-                    cname, _ = _jf.identify_core(mol) if mol else (None, None)
-                    sv, _ = sa(smi)
-                    lp, _ = calc_logp(smi)
-                    near = ref_kb.nearest(smi)
-                    cache_rows.append({
-                        "smiles": smi,
-                        "HOMO_eV": homo,
-                        "dipole_xtb_D": dip,
-                        "metric_source": "dft_B3LYP_def2SVP",
-                        "dft_source": "821_dft_B3LYP_def2SVP",
-                        "site": r.get("site") or "-",
-                        "subs_named": r.get("subs") or r.get("fam") or "-",
-                        "SA": round(float(sv), 2) if sv is not None else "",
-                        "logP": round(float(lp), 2) if lp is not None else "",
-                        "sim_max": near.get("sim_max"),
-                        "nearest_known": near.get("nearest_known") or "",
-                        "_cname": cname or "other",
-                    })
-        _DFT_821_CACHE = cache_rows
+        with _DFT_821_LOCK:
+            if _DFT_821_CACHE is None:
+                dft_csv = HERE / "data" / "tm_pass_821.csv"
+                cache_rows = []
+                if dft_csv.is_file():
+                    with dft_csv.open(newline="", encoding="utf-8-sig") as fh:
+                        for r in csv.DictReader(fh):
+                            smi = (r.get("smiles") or "").strip()
+                            if not smi:
+                                continue
+                            try:
+                                homo = float(r.get("dft_homo_eV") or "")
+                                dip = float(r.get("dft_dipole_D") or "")
+                            except ValueError:
+                                continue
+                            if not (math.isfinite(homo) and math.isfinite(dip)):
+                                continue
+                            mol = Chem.MolFromSmiles(smi)
+                            cname, _ = _jf.identify_core(mol) if mol else (None, None)
+                            sv, _ = sa(smi)
+                            lp, _ = calc_logp(smi)
+                            near = ref_kb.nearest(smi)
+                            cache_rows.append({
+                                "smiles": smi,
+                                "HOMO_eV": homo,
+                                "dipole_xtb_D": dip,
+                                "metric_source": "dft_B3LYP_def2SVP",
+                                "dft_source": "821_dft_B3LYP_def2SVP",
+                                "site": r.get("site") or "-",
+                                "subs_named": r.get("subs") or r.get("fam") or "-",
+                                "SA": round(float(sv), 2) if sv is not None else "",
+                                "logP": round(float(lp), 2) if lp is not None else "",
+                                "sim_max": near.get("sim_max"),
+                                "nearest_known": near.get("nearest_known") or "",
+                                "_cname": cname or "other",
+                            })
+                _DFT_821_CACHE = cache_rows
 
     dft_rows = [
         dict(r) for r in (_DFT_821_CACHE or [])
@@ -720,19 +770,43 @@ def _stepwise_design_impl(req: StepwiseReq, on_progress=None):
             return False
         return bool(filt(smi))
 
-    def _chain_ok(ch: str) -> bool:
-        if not _match_anchor(ch.replace("[13CH3]", "C").replace("*", "C"), req.anchor):
-            return False
-        n_c = _aliphatic_chain_carbons(ch)
-        if n_c is not None:
-            return n_c == req.chain_carbons
-        return True
+    def _chain_matches_anchor(ch: str) -> bool:
+        return _match_anchor(ch.replace("[13CH3]", "C").replace("[13C]", "C").replace("*", "C"), req.anchor)
 
-    matched_chains = [c for c in space.chains if _chain_ok(c)] or list(space.chains[:2])
+    anchor_chains = [c for c in space.chains if _chain_matches_anchor(c)]
+    matched_chains = [c for c in anchor_chains if _aliphatic_chain_carbons(c) == req.chain_carbons]
+    chain_fallback_note = ""
+    if not matched_chains and anchor_chains:
+        # 严格保持同锚定类型（绝不把膦酸链回退给羧酸请求），优先选碳数最接近的脂肪链
+        aliph_with_len = [
+            (abs(nc - req.chain_carbons), nc, c)
+            for c in anchor_chains
+            for nc in (_aliphatic_chain_carbons(c),)
+            if nc is not None and "c" not in c.replace("[13CH3]", "")
+        ]
+        if aliph_with_len:
+            aliph_with_len.sort(key=lambda t: (t[0], t[1]))
+            best_nc = aliph_with_len[0][1]
+            matched_chains = [c for _, nc, c in aliph_with_len if nc == best_nc]
+            chain_fallback_note = f"当前种子库在 {req.anchor} 锚定下暂无 {req.chain_carbons}C 直链，已自动回退到最接近的 {best_nc}C 同锚定链。"
+        else:
+            matched_chains = anchor_chains[:2]
+            chain_fallback_note = f"当前种子库在 {req.anchor} 锚定下暂无 {req.chain_carbons}C 直链，已改用同锚定可用支链。"
+    if not matched_chains:
+        matched_chains = list(space.chains[:2])
+
     picked_smis: list[str] = []
     batch_seen: set[str] = set()
     pref_lower = [x.strip().lower() for x in req.preferred_subs if x.strip()]
-    excl_lower = [x.strip().lower() for x in (sess.get("rejected_motifs") or []) if x.strip()]
+    # 若用户本轮在 preferred_subs 中显式点名某基团，自动解除历史会话中对该基团的排除，避免粘滞锁死
+    if pref_lower and sess.get("rejected_motifs"):
+        pref_set = set(pref_lower)
+        sess["rejected_motifs"] = [m for m in sess["rejected_motifs"] if m.strip().lower() not in pref_set]
+    excl_lower = [
+        x.strip().lower()
+        for x in (sess.get("rejected_motifs") or [])
+        if x.strip() and x.strip().lower() not in set(pref_lower)
+    ]
 
     def _sub_match(sub_list: list[str], kw_list: list[str], exact_short: bool = False) -> bool:
         low_subs = [s.lower() for s in sub_list]
@@ -813,7 +887,7 @@ def _stepwise_design_impl(req: StepwiseReq, on_progress=None):
     DS.record_round(sess, [r["smiles"] for r in ok_rows], top_rows)
     DS.save_session(sess)
 
-    return {
+    out_payload = {
         "route": "stepwise_design",
         "session_id": sess["session_id"],
         "round": sess["round"],
@@ -829,6 +903,9 @@ def _stepwise_design_impl(req: StepwiseReq, on_progress=None):
             "请按物理指标视图展示最优候选与 2D 结构图，询问用户是否将满意分子加入 Shortlist、否决某些基团，或换核/切换取代模式继续下一轮。"
         ),
     }
+    if chain_fallback_note:
+        out_payload["note"] = chain_fallback_note
+    return out_payload
 
 
 @app.post("/tools/stepwise_design", summary="路线3·步进协同设计：带持久化会话与三档取代模式的小批量迭代")
@@ -934,17 +1011,18 @@ def export_shortlist(req: ExportShortlistReq):
 
 @app.post("/tools/update_shortlist", summary="更新步进会话的钦点 Shortlist 或否决特征")
 def update_shortlist(req: ShortlistUpdateReq):
-    sess = DS.load_session(req.session_id)
+    sess = DS.mutate_session(
+        req.session_id,
+        lambda s: DS.apply_feedback(
+            s,
+            pin_smiles=req.pin_smiles,
+            unpin_smiles=req.unpin_smiles,
+            reject_smiles=req.reject_smiles,
+            reject_motifs=req.reject_motifs,
+        ),
+    )
     if sess is None:
         return {"error": f"未找到会话 {req.session_id}"}
-    DS.apply_feedback(
-        sess,
-        pin_smiles=req.pin_smiles,
-        unpin_smiles=req.unpin_smiles,
-        reject_smiles=req.reject_smiles,
-        reject_motifs=req.reject_motifs,
-    )
-    DS.save_session(sess)
     return {
         "session_id": sess["session_id"],
         "shortlist": sess["shortlist"],
@@ -1022,7 +1100,7 @@ def mol_3d(req: Mol3DReq):
 
 @app.post("/tools/score_smiles", summary="实时评估自定义 SMILES 的统一物理指标")
 def score_smiles(req: ScoreReq):
-    """按 DesignBrief 口径计算指定 SMILES 的 HOMO、有符号轴向偶极 μ∥、logP、SA、文献相似度与达标状态，并附 2D 结构图。"""
+    """按 DesignBrief 口径计算指定 SMILES 的 HOMO、分子偶极（GFN2-xTB 标量 MACE ft821）、logP、SA、文献相似度与达标状态，并附 2D 结构图。"""
     goal = req.to_goal(S.load_goal(HERE / "goal_start.json"))
     res, _ = AC._tool_score_custom_smiles(req.smiles_list[:6], goal_overrides=goal)
     imgs = []
@@ -1136,16 +1214,18 @@ def _run_fast_dft_impl(req: FastDFTReq, on_progress=None):
                         dft_ledger.append(
                             [{
                                 "smiles": smi,
+                                "core": core,
                                 "dft": homo_v,
                                 "ft": float(pred_h),
                                 "delta": round(float(homo_v) - float(pred_h), 4),
+                                "dipole": dip_v,
                                 "dft_dipole_D": dip_v,
                                 "basis": "def2svp",
                                 "site": ann.get("site") or "",
                                 "subs": ",".join(ann.get("subs") or []),
                             }],
                             campaign="pyscf_fast_dft",
-                            round_id="online",
+                            round_id="online_ft821",
                         )
                         homo_cal.save_table()
                 except Exception:                     # noqa: BLE001
@@ -1204,6 +1284,197 @@ def run_fast_dft(req: FastDFTReq):
     return _run_fast_dft_impl(req)
 
 
+def _resolve_homo_lumo_for_device(smi: str) -> dict:
+    """Resolve HOMO/LUMO/dipole with strict DFT-truth priority, falling back to TM-HOMO surrogate."""
+    hit = DT.lookup(smi)
+    if hit is not None and hit.get("HOMO_eV") is not None:
+        return {
+            "homo_eV": float(hit["HOMO_eV"]),
+            "lumo_eV": float(hit["LUMO_eV"]) if hit.get("LUMO_eV") is not None else None,
+            "dft_dipole_D": float(hit["dipole_D"]) if hit.get("dipole_D") is not None else None,
+            "metric_source": "dft_B3LYP_def2SVP",
+            "dft_source": hit.get("dft_source") or "dft_truth",
+        }
+    # Fallback to TM-HOMO 821 fine-tuned head (already calibrated to B3LYP/def2-SVP; homo_cal_mode='off')
+    tm_dir = str(HERE.parent / "skills" / "tm-homo")
+    if tm_dir not in sys.path:
+        sys.path.insert(0, tm_dir)
+    import tm_homo as _tm
+    pred_h, _ = _tm.homo(smi)
+    if pred_h is None:
+        return {"error": "HOMO_PRED_FAILED"}
+    return {
+        "homo_eV": round(float(pred_h), 4),
+        "lumo_eV": None,
+        "dft_dipole_D": None,
+        "metric_source": "surrogate_pred",
+        "dft_source": "tm_homo_ft821",
+    }
+
+
+def _predict_device_pv_impl(req: DevicePVReq, on_progress=None):
+    """分子 → 器件多尺度物理预测（1B 1D-PDD 偏微分方程 + 独立界面诊断徽章 + 可选单实验室 3 参 LOSO 标定）。"""
+    def _emit(msg: str) -> None:
+        if callable(on_progress):
+            on_progress(msg)
+
+    dp_dir = str(HERE.parent / "skills" / "device-physics")
+    if dp_dir not in sys.path:
+        sys.path.insert(0, dp_dir)
+    import device_physics as DP
+    from pdd_1d import Perovskite1DPDD, sq_radiative_limits
+
+    CR.register_cores()
+    smis = [s.strip() for s in (req.smiles_list or []) if s and s.strip()][:10]
+    if not smis:
+        return {"error": "请提供至少一个有效 SAM SMILES", "items": []}
+
+    sub_name = DP.normalize_substrate(req.substrate)
+    sub_cfg = DP.SUBSTRATE_PRESETS[sub_name]
+    vbm = float(req.perovskite_vbm)
+    eg = float(req.eg_eV)
+    phi_cath = float(req.phi_cath_eV)
+
+    # Optional single-lab 3-parameter calibration + strict LOSO
+    calibration = None
+    voc_shift = 0.0
+    s_pin_cal = None
+    rs_ext_cal = None
+    f_eqe_cal = None
+    cal_notice = ""
+    if req.calibration_data and len(req.calibration_data) < 3:
+        cal_notice = f"（注：传入了 {len(req.calibration_data)} 条实测记录，单实验室 3 参数标定需至少 3 个同实验室 SAM，本次按零拟合运行。）"
+    elif req.calibration_data and len(req.calibration_data) >= 3:
+        _emit(f"单实验室 3 参数标定：正在对 {len(req.calibration_data)} 个实测分子执行严格留一法 (LOSO)…")
+        cal_recs = []
+        for rec in req.calibration_data:
+            hl = _resolve_homo_lumo_for_device(rec.smiles)
+            if hl.get("error"):
+                continue
+            cal_recs.append({
+                "smiles": rec.smiles,
+                "name": rec.name or B.core_of(rec.smiles),
+                "homo_eV": hl["homo_eV"],
+                "lumo_eV": hl.get("lumo_eV"),
+                "dft_dipole_D": hl.get("dft_dipole_D"),
+                "Voc_V": rec.Voc_V,
+                "FF_pct": rec.FF_pct,
+                "Jsc_mA_cm2": rec.Jsc_mA_cm2,
+                "PCE_pct": rec.PCE_pct,
+            })
+        calibration = DP.calibrate_single_lab(
+            cal_recs, eg_eV=eg, pvsk_vbm_eV=vbm, substrate=sub_name,
+            control_jsc=req.control_jsc, phi_cath_eV=phi_cath,
+        )
+        if calibration and not calibration.get("error"):
+            fp = calibration["fitted_params"]
+            voc_shift = fp["voc_shift_eV"]
+            s_pin_cal = fp["s_pin"]
+            rs_ext_cal = fp["R_s_ext_ohm_cm2"]
+            f_eqe_cal = calibration["f_eqe"]
+
+    # Reuse one 1D PDD grid instance (matching calibrated voc_shift) across the batch for speed
+    jsc_sq, _, _ = sq_radiative_limits(eg)
+    if f_eqe_cal is not None:
+        f_use = f_eqe_cal
+    elif req.control_jsc is not None and req.control_jsc > 5.0:
+        f_use = min(0.99, max(0.60, float(req.control_jsc) / jsc_sq))
+    else:
+        f_use = 0.93
+    pdd_inst = DP.make_pdd_solver(
+        eg_eV=eg, pvsk_vbm_eV=vbm, f_eqe=f_use,
+        phi_cath_eV=phi_cath, substrate=sub_name, voc_shift_eV=voc_shift, N_grid=81,
+    )
+
+    items = []
+    for idx, smi in enumerate(smis, 1):
+        mol = Chem.MolFromSmiles(smi)
+        if mol is None:
+            items.append({"input_index": idx, "smiles": smi, "error": "INVALID_SMILES"})
+            continue
+
+        core = B.core_of(smi)
+        given_name = req.names[idx - 1].strip() if (idx - 1 < len(req.names) and req.names[idx - 1]) else ""
+        if not given_name:
+            near = ref_kb.nearest(smi)
+            if near and (near.get("sim_max") or 0) >= 0.999 and near.get("nearest_known"):
+                given_name = near["nearest_known"]
+        disp_name = given_name or core
+
+        hl = _resolve_homo_lumo_for_device(smi)
+        if hl.get("error"):
+            items.append({"input_index": idx, "name": disp_name, "core": core, "smiles": smi, "error": hl["error"]})
+            continue
+
+        _emit(f"器件物理仿真 {idx}/{len(smis)} ({disp_name} · {sub_name} · 1D-PDD)…")
+        res = DP.predict_device(
+            smi,
+            homo_eV=hl["homo_eV"],
+            lumo_eV=hl.get("lumo_eV"),
+            dft_dipole_D=hl.get("dft_dipole_D"),
+            eg_eV=eg,
+            pvsk_vbm_eV=vbm,
+            substrate=sub_name,
+            solver="pdd",
+            f_eqe=f_eqe_cal,
+            control_jsc=req.control_jsc,
+            phi_cath_eV=phi_cath,
+            R_s_ext=rs_ext_cal,
+            voc_shift_eV=voc_shift,
+            s_pin=s_pin_cal,
+            pdd_instance=pdd_inst,
+        )
+        if res.get("error"):
+            items.append({"input_index": idx, "name": disp_name, "core": core, "smiles": smi, "error": res["error"]})
+            continue
+
+        items.append({
+            "input_index": idx,
+            "name": disp_name,
+            "core": core,
+            "smiles": res["smiles"],
+            "image_url": _mol_png_url(res["smiles"]),
+            "metric_source": hl["metric_source"],
+            "dft_source": hl["dft_source"],
+            "device": res["device"],
+            "device_1b_pdd": res["device_1b_pdd"],
+            "interface": res["interface"],
+            "diagnostics": res["diagnostics"],
+            "warnings": res["warnings"],
+        })
+
+    # Rank valid entries by primary predicted PCE and order returned items by rank (errors last)
+    valid_items = [x for x in items if not x.get("error")]
+    err_items = [x for x in items if x.get("error")]
+    valid_items.sort(key=lambda x: -float((x.get("device") or {}).get("PCE_pct") or 0.0))
+    for rk, it in enumerate(valid_items, 1):
+        it["rank"] = rk
+    ordered_items = valid_items + err_items
+
+    return {
+        "substrate": sub_name,
+        "solver": "pdd",
+        "eg_eV": eg,
+        "pvsk_vbm_eV": vbm,
+        "phi_cath_eV": phi_cath,
+        "calibrated": bool(calibration and not calibration.get("error")),
+        "calibration": calibration,
+        "computed": len(valid_items),
+        "items": ordered_items,
+        "note": (
+            f"多尺度器件物理引擎（{sub_name} · 1D-PDD PDE）：零拟合输出反映能级匹配/势垒/隧穿驱动的相对器件趋势"
+            "（46 篇盲测 NO_BENCH ΔVoc AUC=0.731）；Area/ESP_top/ΔG_H2O 为独立诊断徽章，不硬乘进 PCE 公式。"
+            + cal_notice
+        ),
+    }
+
+
+@app.post("/tools/predict_device_pv", summary="SAM 分子 → 器件多尺度物理预测（1B 1D-PDD PDE + 独立诊断徽章）")
+def predict_device_pv(req: DevicePVReq):
+    """基于统一 DFT + 刚性头基 GFN2-xTB 描述符，预测 SAM 在指定钙钛矿 (Eg, VBM) 与衬底 (ITO / ITO/NiOx / FTO) 上的 Voc/Jsc/FF/PCE 及界面诊断。"""
+    return _predict_device_pv_impl(req)
+
+
 def _mol_to_topology_mermaid(mol) -> str:
     """纯 RDKit 生成轻量 Mermaid 分子图拓扑，无第三方私包依赖。"""
     lines = ["graph LR"]
@@ -1211,12 +1482,12 @@ def _mol_to_topology_mermaid(mol) -> str:
         idx = a.GetIdx()
         sym = a.GetSymbol()
         arom = "*" if a.GetIsAromatic() else ""
-        lines.append(f"  a{idx}[\"{sym}{idx}{arom}\"]")
+        lines.append(f'  a{idx}["{sym}{idx}{arom}"]')
     bmap = {1.0: "---", 1.5: "-.-", 2.0: "===", 3.0: "==="}
     for b in mol.GetBonds():
         u, v = b.GetBeginAtomIdx(), b.GetEndAtomIdx()
-        conn = bmap.get(b.GetBondTypeAsDouble(), "---")
-        lines.append(f"  a{u} {conn} a{v}")
+        sym = bmap.get(round(float(b.GetBondTypeAsDouble()), 1), "---")
+        lines.append(f"  a{u} {sym} a{v}")
     return "\n".join(lines)
 
 
@@ -1259,10 +1530,10 @@ def check_synthesizability(req: SynthReq):
         if ann.get("iodo"):
             risks.append("含 C-I 光不稳定风险")
 
-        # 基于 SAM 常规合成规律生成结构化关键断键线索（辅助图拓扑推断）
-        if "P(=O)(O)O" in smi:
+        # 基于 RDKit SMARTS 精准识别锚定基团（修复规范 SMILES O=P(O)(O)... / O=C(O)... 子串不匹配问题）
+        if mol.HasSubstructMatch(_PA_SMARTS):
             hints.append("锚定链引入：N-H 母核经 NaH/K2CO3 亲核取代接 ω-溴代烷基膦酸二乙酯，再用 TMSBr 水解脱酯得膦酸")
-        elif "C(=O)O" in smi:
+        elif mol.HasSubstructMatch(_CA_SMARTS) or mol.HasSubstructMatch(_CA_ANION_SMARTS):
             hints.append("锚定链引入：N-H 母核经 N-烷基化接 ω-溴代脂肪酸酯，随后碱水解酸化得羧酸")
         if subs:
             uniq_subs = list(dict.fromkeys(subs))
@@ -1300,7 +1571,7 @@ def check_synthesizability(req: SynthReq):
         "items": items,
         "markdown_images": "\n".join(imgs),
         "instruction": (
-            "请结合每个分子的 SA（<=2.5为佳）、risk_flags、retrosynthesis_hints 与显式分子图拓扑结构（topology_graph），"
+            "请结合每个分子的 SA（<=2.5为佳）、risk_flags、retrosynthesis_hints 与结构化断键摘要（disconnection_summary），"
             "给出简洁的合成可行性分级（易/中/难）与 2–4 步关键偶联/断键路线推断；不要提及任何底层编码工具名称。"
         ),
     }

@@ -19,8 +19,9 @@ export const EnergyAlignmentBar: React.FC<Props> = ({ vbm, homo }) => {
   const vbmPct = pct(vbm)
   const idealStart = pct(vbm + 0.01)
   const idealEnd = pct(vbm + 0.10)
-  const homoPct = homo !== null ? pct(homo) : null
-  const delta = homo !== null ? homo - vbm : null
+  const hasHomo = homo != null && Number.isFinite(homo)
+  const homoPct = hasHomo ? pct(homo) : null
+  const delta = hasHomo ? homo - vbm : null
 
   const dotColor =
     delta === null
