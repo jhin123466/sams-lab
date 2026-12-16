@@ -1,7 +1,7 @@
 {
   "basis": "B3LYP/def2-SVP",
-  "updated": "2026-12-15 22:32:46",
-  "count": 3,
+  "updated": "2026-12-16 16:25:09",
+  "count": 12,
   "entries": {
     "Cc1ccc2c(c1)[nH]c1ccccc12": {
       "smiles": "Cc1ccc2c(c1)[nH]c1ccccc12",
@@ -29,6 +29,87 @@
       "dft_gap_eV": 4.2249,
       "dft_dipole_D": 2.72,
       "updated": "2026-12-15 22:32:46"
+    },
+    "O=P(O)(O)CCc1ccc(-n2c3ccccc3c3cc(F)ccc32)cc1": {
+      "smiles": "O=P(O)(O)CCc1ccc(-n2c3ccccc3c3cc(F)ccc32)cc1",
+      "method": "RI-B3LYP/def2-SVP (fast)",
+      "dft_homo_eV": -5.65,
+      "dft_lumo_eV": -1.1727,
+      "dft_gap_eV": 4.4773,
+      "dft_dipole_D": 1.881,
+      "updated": "2026-12-16 15:09:04"
+    },
+    "O=P(O)(O)CCCc1ccc(-n2c3ccccc3c3ccccc32)cc1": {
+      "smiles": "O=P(O)(O)CCCc1ccc(-n2c3ccccc3c3ccccc32)cc1",
+      "method": "RI-B3LYP/def2-SVP (fast)",
+      "dft_homo_eV": -5.4508,
+      "dft_lumo_eV": -0.814,
+      "dft_gap_eV": 4.6368,
+      "dft_dipole_D": 5.227,
+      "updated": "2026-12-16 15:11:38"
+    },
+    "O=P(O)(O)CCCn1c2cc(Cl)ccc2c2c3ccccc3ccc21": {
+      "smiles": "O=P(O)(O)CCCn1c2cc(Cl)ccc2c2c3ccccc3ccc21",
+      "method": "RI-B3LYP/def2-SVP (fast)",
+      "dft_homo_eV": -5.5726,
+      "dft_lumo_eV": -1.4595,
+      "dft_gap_eV": 4.1131,
+      "dft_dipole_D": 3.245,
+      "updated": "2026-12-16 15:14:03"
+    },
+    "O=P(O)(O)CCn1c2cc(Cl)ccc2c2c3ccccc3ccc21": {
+      "smiles": "O=P(O)(O)CCn1c2cc(Cl)ccc2c2c3ccccc3ccc21",
+      "method": "RI-B3LYP/def2-SVP (fast)",
+      "dft_homo_eV": -5.5389,
+      "dft_lumo_eV": -1.4263,
+      "dft_gap_eV": 4.1127,
+      "dft_dipole_D": 2.767,
+      "updated": "2026-12-16 15:16:38"
+    },
+    "O=P(O)(O)CCCCn1c2cc(Cl)ccc2c2c3ccccc3ccc21": {
+      "smiles": "O=P(O)(O)CCCCn1c2cc(Cl)ccc2c2c3ccccc3ccc21",
+      "method": "RI-B3LYP/def2-SVP (fast)",
+      "dft_homo_eV": -5.5427,
+      "dft_lumo_eV": -1.4237,
+      "dft_gap_eV": 4.119,
+      "dft_dipole_D": 3.614,
+      "updated": "2026-12-16 15:19:38"
+    },
+    "O=P(O)(O)CCCCn1c2ccccc2c2cc(Cl)ccc21": {
+      "smiles": "O=P(O)(O)CCCCn1c2ccc(Cl)cc2c2ccccc21",
+      "method": "RI-B3LYP/def2-SVP (fast)",
+      "dft_homo_eV": -5.3665,
+      "dft_lumo_eV": -0.8599,
+      "dft_gap_eV": 4.5066,
+      "dft_dipole_D": 7.27,
+      "updated": "2026-12-16 15:21:44"
+    },
+    "O=P(O)(O)CCCCn1c2ccc(F)cc2c2cc(F)ccc21": {
+      "smiles": "O=P(O)(O)CCCCn1c2ccc(F)cc2c2cc(F)ccc21",
+      "method": "RI-B3LYP/def2-SVP (fast)",
+      "dft_homo_eV": -5.6869,
+      "dft_lumo_eV": -1.3538,
+      "dft_gap_eV": 4.3331,
+      "dft_dipole_D": 3.78,
+      "updated": "2026-12-16 15:36:58"
+    },
+    "O=P(O)(O)CCc1ccc(-n2c3ccccc3c3ccccc32)cc1": {
+      "smiles": "O=P(O)(O)CCc1ccc(-n2c3ccccc3c3ccccc32)cc1",
+      "method": "RI-B3LYP/def2-SVP (fast)",
+      "dft_homo_eV": -5.6086,
+      "dft_lumo_eV": -0.9526,
+      "dft_gap_eV": 4.6559,
+      "dft_dipole_D": 2.892,
+      "updated": "2026-12-16 15:47:08"
+    },
+    "O=P(O)(O)CCCCn1c2cc(Cl)ccc2c2c3oc4ccccc4c3ccc21": {
+      "smiles": "O=P(O)(O)CCCCn1c2cc(Cl)ccc2c2c3oc4ccccc4c3ccc21",
+      "method": "RI-B3LYP/def2-SVP (fast)",
+      "dft_homo_eV": -5.5182,
+      "dft_lumo_eV": -1.1514,
+      "dft_gap_eV": 4.3668,
+      "dft_dipole_D": 3.3,
+      "updated": "2026-12-16 16:25:09"
     }
   }
 }

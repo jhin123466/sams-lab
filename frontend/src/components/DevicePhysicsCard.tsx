@@ -109,7 +109,7 @@ export const DevicePhysicsCard: React.FC<Props> = ({
                 const dev = it.device!
                 const ifc = it.interface
                 const dg = it.diagnostics
-                const isDft = it.metric_source === 'dft_B3LYP_def2SVP'
+                const isDft = (it.metric_source || '').startsWith('dft_')
                 const hasBarrier = (ifc?.Phi_b_eV ?? 0) > 0.15
                 return (
                   <tr key={it.smiles + it.input_index} className="hover:bg-[#FAFCFE]/80 align-top">
@@ -131,7 +131,7 @@ export const DevicePhysicsCard: React.FC<Props> = ({
                             )}
                             <span className="font-semibold text-slate-800 truncate">{it.name}</span>
                           </div>
-                          <div className="mt-0.5 flex items-center gap-1">
+                          <div className="mt-0.5 flex items-center gap-1 flex-wrap">
                             <span
                               className={`text-[9px] font-mono px-1 py-0.2 rounded border ${
                                 isDft
@@ -139,11 +139,11 @@ export const DevicePhysicsCard: React.FC<Props> = ({
                                   : 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]'
                               }`}
                             >
-                              {isDft ? 'DFT 真值' : '代理预测'}
+                              {it.dft_source === 'explicit_input' ? 'DFT 实算覆盖' : isDft ? 'DFT 真值' : '代理预测'}
                             </span>
                             {ifc && (
-                              <span className="text-[9px] font-mono text-slate-400">
-                                μ∥ {ifc.mu_head_par_D.toFixed(1)} D
+                              <span className="text-[9px] font-mono text-slate-400" title="输入分子气相 HOMO / LUMO 与刚性头基轴向偶极">
+                                H/L {ifc.HOMO_gas_eV.toFixed(2)}/{ifc.LUMO_gas_eV.toFixed(2)} · μ∥ {ifc.mu_head_par_D.toFixed(1)} D
                               </span>
                             )}
                           </div>

@@ -1,7 +1,7 @@
 """chat_runtime.py — 独立前端专用的流式 Agent 对话与多步工具调用引擎。
 
 特性：
-  - 支持任意 OpenAI 兼容接口（step-5 / DeepSeek / OpenRouter 等）与 Ollama Cloud（/api/chat）；
+  - 支持任意 OpenAI 兼容接口（DeepSeek / OpenRouter 等）与 Ollama Cloud（/api/chat）；
   - 原生透传思考过程（reasoning_content / thinking / <think> 标签），以 SSE 事件流实时送达前端；
   - 自动执行最多 4 轮工具调用循环，并把结构化工具结果（分子物理指标卡片、19 核基准表、逆合成审查结果）
     直接作为 `tool_result` 事件推送给前端内联渲染；
@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 import os
-import sqlite3
 import sys
 from pathlib import Path
 from typing import Any, Generator, Optional
@@ -53,13 +52,6 @@ DEFAULT_MODELS = [
         "provider": "ollama",
         "base_url": "https://ollama.com",
         "tag": "Ollama 云端",
-    },
-    {
-        "id": "step-5",
-        "label": "Step-5（OpenAI 兼容）",
-        "provider": "openai",
-        "base_url": "https://co.air-outer.com/v1",
-        "tag": "第三方网关",
     },
 ]
 
@@ -251,8 +243,8 @@ def build_system_prompt(brief: dict, session_id: Optional[str] = None) -> str:
         "3. **前端会自动把你调用工具返回的分子、结构图、口径徽章、红绿达标状态、主要骨架表和机理证据卡片渲染为交互组件**——因此你无需手写冗长 Markdown 图片链接或把原始 JSON 抄一遍，只需聚焦：**化学结构-性质机理分析、各候选优缺点对比、明确的下一步建议**。\n"
         "4. **严禁输出黑盒 `fitness` 小数分、`weakest`、`pool_size` 或内部调度 ID**；只讨论透明的物理与合成硬指标（HOMO、偶极矩 D、logP、SA、文献相似度、OOD 警示）。\n"
         f"5. {ref_kb.CALIBRATION_DISCLAIMER}\n"
-        "6. **本机快速真 DFT 验真（`run_fast_dft`）**：当用户要求「用 DFT/PySCF 算一下、验真这个分子的真实 HOMO/LUMO/偶极」或对高偏差 OOD / Shortlist 终选分子做单点校验时，直接调用 `run_fast_dft`（默认 `mode=fast` 即 `RI-B3LYP/def2-SVP @ GFN2-xTB`，约 15–45 秒/个，算完自动入真值库并升级为绿色 `DFT 真值` 卡片）；做合成可行性评估时结合 `check_synthesizability` 返回的 `SA`、`risk_flags`、`retrosynthesis_hints` 与结构化断键摘要（`disconnection_summary`）直接给出简洁的 2–4 步偶联路线推断，不要提及底层编码工具名。\n"
-        "7. **分子 → 器件多尺度物理预测（`predict_device_pv`）**：当用户想把候选或实测 SAM 分子落到器件层面（预测/对比 `Voc / Jsc / FF / PCE`、评估空穴势垒 `Φ_b` 与串联接触电阻 `R_ct`、跑 1D PDD 偏微分方程器件仿真、或用同实验室 ≥3 个实测 SAM 做 3 参数留一法标定）时，调用 `predict_device_pv`。务必区分衬底体系：`ITO`（裸导电玻璃）vs `ITO/NiOx`（连续 p 型 NiOx 缓冲层会大幅压缩浅 HOMO 的 `Voc` 损失）；解读结果时严格保持科研诚实——零拟合输出反映能级/势垒/隧穿驱动的物理相对趋势（46 篇盲测 `NO_BENCH ΔVoc AUC=0.731`），绝不吹成黑盒绝对 PCE 预测，并结合三个独立诊断徽章（`Area_mol` 防团聚位阻、`ESP_min_top` 顶面路易斯碱钝化、`ΔG_H2O/HA` 润湿性）联合分析（尤其在 `ITO/NiOx` 上扭转大位阻 + 顶面钝化常带来额外 `+10–15 mV` 实测增益）。\n"
+        "6. **本机快速真 DFT 验真（`run_fast_dft`）**：当用户要求「用 DFT/PySCF 算一下、验真这个分子的真实 HOMO/LUMO/偶极」或对高偏差 OOD / Shortlist 终选分子做单点校验时，一律优先使用 `mode=\"fast\"`（即 `RI-B3LYP/def2-SVP @ GFN2-xTB`，约 15–45 秒/个，与精确四中心积分仅差 `0.0003 eV`，且缺失 LUMO 时会自动补算并写入真值库）；**切勿为了补 LUMO 自动切 `mode=\"exact\"`**（四中心积分极慢且吃内存，仅在用户明确点名精确四中心积分时使用）；做合成可行性评估时结合 `check_synthesizability` 返回的 `SA`、`risk_flags`、`retrosynthesis_hints` 与结构化断键摘要（`disconnection_summary`）直接给出简洁的 2–4 步偶联路线推断，不要提及底层编码工具名。\n"
+        "7. **分子 → 器件多尺度物理预测（`predict_device_pv`）**：当用户想把候选或实测 SAM 分子落到器件层面（预测/对比 `Voc / Jsc / FF / PCE`、评估空穴势垒 `Φ_b` 与串联接触电阻 `R_ct`、跑 1D PDD 偏微分方程器件仿真、或用同实验室 ≥3 个实测 SAM 做 3 参数留一法标定）时，调用 `predict_device_pv`。若用户刚用 `run_fast_dft`（尤其是 `tzvp`）算出了新值或在对话中明确给出了最新 HOMO/LUMO，务必通过 `homo_list` / `lumo_list` 一并传入 `predict_device_pv`，并在解读时核对返回的 `HOMO_g / LUMO_g` 确认最新分子输入已生效。务必区分衬底体系：`ITO`（裸导电玻璃）vs `ITO/NiOx`（连续 p 型 NiOx 缓冲层会大幅压缩浅 HOMO 的 `Voc` 损失）；解读结果时严格保持科研诚实——零拟合输出反映能级/势垒/隧穿驱动的物理相对趋势（46 篇盲测 `NO_BENCH ΔVoc AUC=0.731`），绝不吹成黑盒绝对 PCE 预测，并结合三个独立诊断徽章（`Area_mol` 防团聚位阻、`ESP_min_top` 顶面路易斯碱钝化、`ΔG_H2O/HA` 润湿性）联合分析（尤其在 `ITO/NiOx` 上扭转大位阻 + 顶面钝化常带来额外 `+10–15 mV` 实测增益）。\n"
         "8. 用专业、简洁的中文回复，重点突出、避免空话。"
     )
 
@@ -424,7 +416,7 @@ OPENAI_TOOLS = [
                 "type": "object",
                 "properties": {
                     "smiles_list": {"type": "array", "items": {"type": "string"}, "description": "要计算真 DFT 的 SMILES 列表（最多 3 个）"},
-                    "mode": {"type": "string", "enum": ["fast", "exact", "tzvp"], "default": "fast", "description": "fast=RI-B3LYP/def2-SVP（推荐）| exact=精确四中心 B3LYP/def2-SVP | tzvp=RI-B3LYP/def2-TZVP"},
+                    "mode": {"type": "string", "enum": ["fast", "exact", "tzvp"], "default": "fast", "description": "fast=RI-B3LYP/def2-SVP（始终推荐，15–45s 且与 exact 差 0.0003 eV，自动补全 LUMO）| tzvp=RI-B3LYP/def2-TZVP | exact=四中心精确积分（极慢耗内存，除非用户明确指定否则不要选）"},
                     "force": {"type": "boolean", "default": False, "description": "是否跳过真值库缓存强制重算"},
                     "perovskite_vbm": {"type": "number"},
                     "dipole_min": {"type": "number"},
@@ -447,6 +439,9 @@ OPENAI_TOOLS = [
                 "properties": {
                     "smiles_list": {"type": "array", "items": {"type": "string"}, "description": "要评估器件表现的 SAM SMILES 列表（最多 10 个）"},
                     "names": {"type": "array", "items": {"type": "string"}, "description": "可选分子简称列表，与 smiles_list 一一对应"},
+                    "homo_list": {"type": "array", "items": {"type": ["number", "null"]}, "description": "可选与 smiles_list 一一对应的最新实算/指定分子 HOMO (eV)，传入时覆盖默认查表值"},
+                    "lumo_list": {"type": "array", "items": {"type": ["number", "null"]}, "description": "可选与 smiles_list 一一对应的最新实算/指定分子 LUMO (eV)，传入时覆盖默认查表值"},
+                    "dipole_list": {"type": "array", "items": {"type": ["number", "null"]}, "description": "可选与 smiles_list 一一对应的最新实算/指定分子偶极 (D)"},
                     "eg_eV": {"type": "number", "default": 1.55, "description": "钙钛矿带隙 Eg (eV)，如 1.53 / 1.55 / 1.68"},
                     "perovskite_vbm": {"type": "number", "description": "钙钛矿价带顶 VBM (eV)，如 -5.63 / -5.68"},
                     "substrate": {"type": "string", "enum": ["ITO", "ITO/NiOx", "FTO"], "default": "ITO", "description": "衬底体系：ITO（默认）| ITO/NiOx（带 NiOx 缓冲层）| FTO"},
@@ -476,6 +471,95 @@ OPENAI_TOOLS = [
 ]
 
 
+def _parse_tool_args(raw_args: Any) -> tuple[dict, Optional[str]]:
+    """容错解析 LLM 产出的工具参数 JSON（兼容围栏、拼接重复 JSON 与前导空白）。"""
+    if isinstance(raw_args, dict):
+        return dict(raw_args), None
+    if not isinstance(raw_args, str):
+        return {}, "工具参数必须为 JSON 对象"
+    s = raw_args.strip()
+    if not s:
+        return {}, None
+    if s.startswith("```"):
+        lines = [ln for ln in s.splitlines() if not ln.strip().startswith("```")]
+        s = "\n".join(lines).strip()
+    try:
+        obj = json.loads(s)
+        if isinstance(obj, dict):
+            return obj, None
+        return {}, "工具参数必须为 JSON 对象"
+    except json.JSONDecodeError as je:
+        # 部分推理/流式模型偶尔重复拼接同一段 JSON（如 {...}{...}），尝试 raw_decode 抢救首个完整对象
+        start = s.find("{")
+        if start >= 0:
+            try:
+                obj, _ = json.JSONDecoder().raw_decode(s[start:])
+                if isinstance(obj, dict):
+                    return obj, None
+            except json.JSONDecodeError:
+                pass
+        return {}, f"工具参数 JSON 解析失败（{je.msg}），请修正参数 JSON 后重新调用"
+
+
+def _coerce_tool_args(name: str, args: dict) -> dict:
+    """轻量容错规范化 LLM 常见参数格式偏差（如把单元素 list 传成 str、VBM 忘写负号）。"""
+    a = dict(args or {})
+    list_keys = (
+        "smiles_list", "names", "cores", "preferred_subs", "exclude_subs",
+        "pin_smiles", "reject_smiles", "basis", "claim_types", "paper_ids",
+    )
+    for k in list_keys:
+        if k in a and isinstance(a[k], str):
+            val = a[k].strip()
+            if val.startswith("[") and val.endswith("]"):
+                try:
+                    parsed = json.loads(val)
+                    if isinstance(parsed, list):
+                        a[k] = parsed
+                        continue
+                except json.JSONDecodeError:
+                    pass
+            a[k] = [x.strip() for x in val.split(",") if x.strip()] if ("," in val and k != "smiles_list") else ([val] if val else [])
+    if "perovskite_vbm" in a and a["perovskite_vbm"] is not None:
+        try:
+            v = float(a["perovskite_vbm"])
+            if 4.5 <= v <= 6.8:
+                a["perovskite_vbm"] = -v
+        except (TypeError, ValueError):
+            pass
+    if name == "predict_device_pv":
+        # 容忍 LLM 传单值 homo_eV / lumo_eV / dipole_D 或把 list 写成标量
+        for single_k, list_k in (("homo_eV", "homo_list"), ("lumo_eV", "lumo_list"), ("dipole_D", "dipole_list")):
+            if single_k in a and list_k not in a and a[single_k] is not None:
+                try:
+                    a[list_k] = [float(a.pop(single_k))]
+                except (TypeError, ValueError):
+                    a.pop(single_k, None)
+        for lk in ("homo_list", "lumo_list", "dipole_list"):
+            if lk in a and not isinstance(a[lk], list):
+                try:
+                    a[lk] = [float(a[lk])] if a[lk] is not None else []
+                except (TypeError, ValueError):
+                    a[lk] = []
+        if isinstance(a.get("calibration_data"), list):
+            fixed_cal = []
+            for rec in a["calibration_data"]:
+                if not isinstance(rec, dict):
+                    continue
+                r = dict(rec)
+                # 容忍 LLM 把 Voc 写成 mV（如 1180）
+                if r.get("Voc_V") is not None:
+                    try:
+                        vv = float(r["Voc_V"])
+                        if 400.0 <= vv <= 1500.0:
+                            r["Voc_V"] = round(vv / 1000.0, 4)
+                    except (TypeError, ValueError):
+                        pass
+                fixed_cal.append(r)
+            a["calibration_data"] = fixed_cal
+    return a
+
+
 def _execute_local_tool(name: str, args: dict, brief: dict, session_id: Optional[str], on_progress=None) -> dict:
     """直接调用 agent_server.py 中已定义的端点函数，确保逻辑 100% 单一来源。"""
     import agent_server as srv
@@ -489,7 +573,7 @@ def _execute_local_tool(name: str, args: dict, brief: dict, session_id: Optional
         "anchor": brief.get("anchor", "phosphonic"),
         "sa_max": brief.get("sa_max", 2.5),
     }
-    a = dict(args or {})
+    a = {k: v for k, v in _coerce_tool_args(name, args).items() if v is not None}
     if name == "list_core_benchmarks":
         return srv.list_core_benchmarks()
     if name == "quick_design":
@@ -595,12 +679,16 @@ def _compact_for_llm(name: str, data: dict) -> str:
                 "rank": it.get("rank"),
                 "name": it.get("name"),
                 "src": it.get("metric_source"),
+                "dft_src": it.get("dft_source"),
                 "Voc": dev.get("Voc_V"),
                 "Jsc": dev.get("Jsc_mA_cm2"),
                 "FF": dev.get("FF_pct"),
                 "PCE": dev.get("PCE_pct"),
+                "HOMO_g": ifc.get("HOMO_gas_eV"),
+                "LUMO_g": ifc.get("LUMO_gas_eV"),
                 "HOMO_s": ifc.get("HOMO_solid_eV"),
                 "Phi_b": ifc.get("Phi_b_eV"),
+                "dE_C": ifc.get("dE_C_eV"),
                 "R_ct": ifc.get("R_contact_ohm_cm2"),
                 "mu_par": ifc.get("mu_head_par_D"),
                 "Area": dg.get("area_mol_A2"),
@@ -1027,6 +1115,33 @@ def _stream_ollama_turn(base_url: str, api_key: str, model: str,
     return msg
 
 
+_AUDIT_LOCK = __import__("threading").Lock()
+_AUDIT_LOG = HERE / "cache" / "chat_audit.jsonl"
+
+
+def _append_chat_audit(entry: dict) -> None:
+    """将每轮对话与工具调用摘要（不含 API Key）追加写入本地只读排障日志。"""
+    import time
+    try:
+        _AUDIT_LOG.parent.mkdir(parents=True, exist_ok=True)
+        rec = {"ts": time.strftime("%Y-%m-%d %H:%M:%S"), **entry}
+        line = json.dumps(rec, ensure_ascii=False) + "\n"
+        with _AUDIT_LOCK:
+            with _AUDIT_LOG.open("a", encoding="utf-8") as fh:
+                fh.write(line)
+    except Exception:                                 # noqa: BLE001
+        pass
+
+
+def _canon_smi_safe(smi: str) -> str:
+    try:
+        from rdkit import Chem
+        m = Chem.MolFromSmiles((smi or "").strip())
+        return Chem.MolToSmiles(m, canonical=True) if m is not None else (smi or "").strip()
+    except Exception:                                 # noqa: BLE001
+        return (smi or "").strip()
+
+
 def stream_agent_chat(
     messages: list[dict],
     *,
@@ -1063,6 +1178,9 @@ def stream_agent_chat(
             conv.append({"role": role, "content": m.get("content") or ""})
 
     active_session_id = session_id
+    recent_dft_by_can: dict[str, dict] = {}
+    audit_tools: list[dict] = []
+    last_user_msg = next((str(m.get("content") or "")[:300] for m in reversed(messages) if m.get("role") == "user"), "")
 
     try:
         turn_fn = _stream_ollama_turn if prov == "ollama" else _stream_openai_turn
@@ -1087,19 +1205,45 @@ def stream_agent_chat(
                 fn = tc.get("function") or {}
                 tname = fn.get("name", "")
                 raw_args = fn.get("arguments") or "{}"
-                args_error = None
-                try:
-                    parsed_args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
-                    if not isinstance(parsed_args, dict):
-                        args_error = "工具参数必须为 JSON 对象"
-                        parsed_args = {}
-                except json.JSONDecodeError as je:
-                    args_error = f"工具参数 JSON 解析失败（{je.msg}），请修正参数 JSON 后重新调用"
-                    parsed_args = {}
+                parsed_args, args_error = _parse_tool_args(raw_args)
+
+                # 同轮内若刚用 run_fast_dft（含 tzvp）算完分子，自动向后续 predict_device_pv 透传最新分子能级，防保留旧输入
+                if not args_error and tname == "predict_device_pv" and recent_dft_by_can:
+                    smis_arg = parsed_args.get("smiles_list")
+                    if isinstance(smis_arg, str):
+                        smis_arg = [smis_arg]
+                    if isinstance(smis_arg, list) and smis_arg:
+                        h_ov = list(parsed_args.get("homo_list") or [])
+                        l_ov = list(parsed_args.get("lumo_list") or [])
+                        d_ov = list(parsed_args.get("dipole_list") or [])
+                        changed = False
+                        for i_s, s_raw in enumerate(smis_arg):
+                            hit_dft = recent_dft_by_can.get(_canon_smi_safe(str(s_raw)))
+                            if not hit_dft:
+                                continue
+                            while len(h_ov) <= i_s:
+                                h_ov.append(None)
+                            while len(l_ov) <= i_s:
+                                l_ov.append(None)
+                            while len(d_ov) <= i_s:
+                                d_ov.append(None)
+                            if h_ov[i_s] is None and hit_dft.get("HOMO_eV") is not None:
+                                h_ov[i_s] = hit_dft["HOMO_eV"]
+                                changed = True
+                            if l_ov[i_s] is None and hit_dft.get("LUMO_eV") is not None:
+                                l_ov[i_s] = hit_dft["LUMO_eV"]
+                                changed = True
+                            if d_ov[i_s] is None and hit_dft.get("dipole_D") is not None:
+                                d_ov[i_s] = hit_dft["dipole_D"]
+                                changed = True
+                        if changed:
+                            parsed_args = {**parsed_args, "homo_list": h_ov, "lumo_list": l_ov, "dipole_list": d_ov}
 
                 yield _sse({"type": "tool_start", "name": tname, "args": parsed_args})
                 if args_error:
+                    print(f"[chat_runtime] tool={tname} ARGS_ERROR: {args_error} raw={str(raw_args)[:160]}", file=sys.stderr, flush=True)
                     result = {"error": args_error}
+                    audit_tools.append({"name": tname, "args": parsed_args, "error": args_error})
                     yield _sse({"type": "tool_result", "name": tname, "data": result})
                     conv.append({
                         "role": "tool",
@@ -1124,6 +1268,9 @@ def stream_agent_chat(
                             on_progress=lambda m: ev_q.put(("progress", str(m))),
                         )
                     except Exception as exc:                  # noqa: BLE001
+                        import traceback
+                        print(f"[chat_runtime] tool={tname} EXCEPTION: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+                        traceback.print_exc(file=sys.stderr)
                         res_box["result"] = {"error": f"工具执行失败: {type(exc).__name__}: {str(exc)[:180]}"}
                     finally:
                         ev_q.put(("done", None))
@@ -1143,17 +1290,35 @@ def stream_agent_chat(
                 worker.join(timeout=1.0)
                 result = res_box.get("result") or {"error": "工具未返回结果"}
 
-                if isinstance(result, dict) and result.get("session_id"):
-                    active_session_id = result["session_id"]
+                if isinstance(result, dict):
+                    if result.get("session_id"):
+                        active_session_id = result["session_id"]
+                    if tname == "run_fast_dft":
+                        for it in result.get("items") or []:
+                            if isinstance(it, dict) and not it.get("error") and it.get("smiles"):
+                                recent_dft_by_can[_canon_smi_safe(it["smiles"])] = {
+                                    "HOMO_eV": it.get("HOMO_eV"),
+                                    "LUMO_eV": it.get("LUMO_eV"),
+                                    "dipole_D": it.get("dipole_D"),
+                                }
+                comp_txt = _compact_for_llm(tname, result)
+                audit_tools.append({
+                    "name": tname,
+                    "args": parsed_args,
+                    "error": result.get("error") if isinstance(result, dict) else None,
+                    "compact": comp_txt[:600],
+                })
 
                 yield _sse({"type": "tool_result", "name": tname, "data": result})
                 conv.append({
                     "role": "tool",
                     "tool_call_id": tc.get("id", "call_0"),
                     "name": tname,
-                    "content": _compact_for_llm(tname, result),
+                    "content": comp_txt,
                 })
 
+        _append_chat_audit({"model": model, "user": last_user_msg, "brief": brief, "tools": audit_tools})
         yield _sse({"type": "done", "session_id": active_session_id})
     except Exception as exc:                                  # noqa: BLE001
+        _append_chat_audit({"model": model, "user": last_user_msg, "brief": brief, "tools": audit_tools, "error": f"{type(exc).__name__}: {str(exc)[:240]}"})
         yield _sse({"type": "error", "message": f"对话服务异常：{type(exc).__name__}: {str(exc)[:240]}"})

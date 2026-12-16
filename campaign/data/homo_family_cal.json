@@ -1,8 +1,8 @@
 {
-  "n": 638,
+  "n": 645,
   "min_n": 3,
   "ood_abs_thresh": 0.4,
-  "global_offset": -0.2288,
+  "global_offset": -0.2262,
   "cells": {
     "2/7/Br": {
       "n": 6,
@@ -131,17 +131,17 @@
       "ood": true
     },
     "3/6/Cl": {
-      "n": 5,
-      "offset_eV": -0.0539,
-      "raw_bias_eV": -0.0539,
-      "mae_eV": 0.0938,
+      "n": 6,
+      "offset_eV": -0.0148,
+      "raw_bias_eV": -0.0148,
+      "mae_eV": 0.1082,
       "ood": false
     },
     "3/6/F": {
-      "n": 6,
-      "offset_eV": -0.0217,
-      "raw_bias_eV": -0.0217,
-      "mae_eV": 0.0643,
+      "n": 7,
+      "offset_eV": -0.0193,
+      "raw_bias_eV": -0.0193,
+      "mae_eV": 0.0558,
       "ood": false
     },
     "3/6/I": {
@@ -212,6 +212,13 @@
       "offset_eV": -0.0941,
       "raw_bias_eV": -0.0941,
       "mae_eV": 0.0941,
+      "ood": false
+    },
+    "?/?": {
+      "n": 2,
+      "offset_eV": -0.2262,
+      "raw_bias_eV": 0.0758,
+      "mae_eV": 0.0758,
       "ood": false
     },
     "d2/Br": {
@@ -334,10 +341,10 @@
       "ood": true
     },
     "d3/Cl": {
-      "n": 5,
-      "offset_eV": -0.2407,
-      "raw_bias_eV": -0.2407,
-      "mae_eV": 0.2407,
+      "n": 8,
+      "offset_eV": -0.185,
+      "raw_bias_eV": -0.185,
+      "mae_eV": 0.187,
       "ood": false
     },
     "d3/F": {

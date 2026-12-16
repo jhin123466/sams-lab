@@ -284,7 +284,7 @@ if __name__ == "__main__":
     ap.add_argument("--cmd", help="cmd backend 的命令行")
     ap.add_argument("--api-path", help="file backend 的 verdict JSON 路径")
     ap.add_argument("--key", help="openai backend 的 API key（也可用环境变量）")
-    ap.add_argument("--base-url", help="openai 兼容端点，如 https://co.air-outer.com")
+    ap.add_argument("--base-url", help="openai 兼容端点，如 https://api.openai.com/v1")
     ap.add_argument("--validate", type=int, default=0,
                     help="本轮送 G16 验证几个（0 = 不验证）")
     ap.add_argument("--dft-basis", default="def2svp",

@@ -13,7 +13,10 @@
 """
 from __future__ import annotations
 
+import json
 import os
+import subprocess
+import sys
 import time
 from typing import Optional, Tuple
 
@@ -90,16 +93,19 @@ def _parse_xyz_atoms(xyz_block: str) -> Tuple[Optional[str], int]:
     return "\n".join(atom_lines), len(atom_lines)
 
 
-def _default_threads() -> int:
+def _default_threads(mode: str = "fast") -> int:
     env_t = os.environ.get("SAMS_PYSCF_THREADS")
     if env_t and env_t.isdigit():
-        return max(1, int(env_t))
+        t = max(1, int(env_t))
+        return min(t, 4) if mode == "exact" else t
     n = os.cpu_count() or 4
-    # 留出少量线程保障 Web 服务响应顺畅，上限 16 避免 OpenMP 过度争抢
-    return max(1, min(16, max(4, int(n * 0.75))))
+    # exact 四中心积分每线程需独立 JK scratch 缓冲区，必须限制 <=4 线程防 Windows malloc OOM；
+    # fast/tzvp 走 RI-JK，上限 8 线程兼顾速度与内存稳态。
+    cap = 4 if mode == "exact" else 8
+    return max(1, min(cap, max(2, int(n * 0.5))))
 
 
-def single_point(
+def _single_point_inprocess(
     xyz_block: str,
     *,
     mode: str = "fast",
@@ -109,14 +115,15 @@ def single_point(
     max_cycle: int = 120,
     max_atoms: int = MAX_INTERACTIVE_ATOMS,
 ) -> Tuple[Optional[dict], Optional[str]]:
-    """对 3D XYZ 几何执行 PySCF 单点 DFT，返回 ({HOMO_eV, LUMO_eV, gap_eV, dipole_D, ...}, reason)。"""
+    """进程内执行 PySCF 单点（供独立子进程 worker 直接调用，避免 C 层 OOM 拖垮主 Web 服务）。"""
     try:
         import pyscf
         from pyscf import dft, gto
     except ImportError:
         return None, "PYSCF_UNAVAILABLE"
 
-    cfg = MODES.get((mode or "fast").strip().lower())
+    mode_key = (mode or "fast").strip().lower()
+    cfg = MODES.get(mode_key)
     if cfg is None:
         return None, "BAD_MODE"
 
@@ -126,7 +133,8 @@ def single_point(
     if max_atoms > 0 and n_atoms > max_atoms:
         return None, f"TOO_LARGE: {n_atoms} atoms > limit {max_atoms}"
 
-    n_threads = threads or _default_threads()
+    n_threads = threads or _default_threads(mode_key)
+    max_mem_mb = int(os.environ.get("SAMS_PYSCF_MAX_MEM_MB", "3000"))
     t0 = time.perf_counter()
     try:
         pyscf.lib.num_threads(n_threads)
@@ -143,6 +151,7 @@ def single_point(
             mol.ecp = heavy_ecp
         mol.charge = int(charge)
         mol.spin = 0
+        mol.max_memory = max_mem_mb
         mol.symmetry = False
         mol.verbose = 0
         try:
@@ -157,8 +166,14 @@ def single_point(
             mol.build()
 
         mf = dft.RKS(mol, xc=cfg["xc"]) if mol.spin == 0 else dft.UKS(mol, xc=cfg["xc"])
+        mf.max_memory = max_mem_mb
         if cfg["density_fit"]:
             mf = mf.density_fit(auxbasis=cfg["auxbasis"])
+            mf.max_memory = max_mem_mb
+        else:
+            # 四中心积分强制 direct SCF，杜绝在内存中分配 GB 级 JK/ERI 张量
+            mf.direct_scf = True
+            mf.direct_scf_tol = 1e-10
         mf.grids.level = cfg["grids_level"]
         mf.conv_tol = cfg["conv_tol"]
         mf.max_cycle = max_cycle
@@ -193,7 +208,7 @@ def single_point(
 
         return {
             "status": "ok",
-            "mode": mode,
+            "mode": mode_key,
             "method": cfg["label"],
             "basis": cfg["basis"],
             "xc": cfg["xc"],
@@ -216,9 +231,101 @@ def single_point(
         return None, f"DFT_FAILED: {exc}"
 
 
+def single_point(
+    xyz_block: str,
+    *,
+    mode: str = "fast",
+    charge: int = 0,
+    spin: Optional[int] = None,
+    threads: Optional[int] = None,
+    max_cycle: int = 120,
+    max_atoms: int = MAX_INTERACTIVE_ATOMS,
+    isolated: bool = True,
+    timeout: int = 300,
+) -> Tuple[Optional[dict], Optional[str]]:
+    """对 3D XYZ 几何执行 PySCF 单点 DFT，返回 ({HOMO_eV, LUMO_eV, gap_eV, dipole_D, ...}, reason)。
+
+    默认 `isolated=True` 在独立子进程中执行：即使遇到超大分子或精确四中心积分触发 C 层
+    `malloc` 失败 / SIGABRT，也只会退出子进程并返回可读错误，绝不拖垮主 Web 服务。
+    """
+    if not isolated:
+        return _single_point_inprocess(
+            xyz_block, mode=mode, charge=charge, spin=spin,
+            threads=threads, max_cycle=max_cycle, max_atoms=max_atoms,
+        )
+
+    mode_key = (mode or "fast").strip().lower()
+    if mode_key not in MODES:
+        return None, "BAD_MODE"
+    atom_spec, n_atoms = _parse_xyz_atoms(xyz_block)
+    if not atom_spec or n_atoms == 0:
+        return None, "BAD_XYZ"
+    if max_atoms > 0 and n_atoms > max_atoms:
+        return None, f"TOO_LARGE: {n_atoms} atoms > limit {max_atoms}"
+
+    payload = json.dumps({
+        "xyz_block": xyz_block,
+        "mode": mode_key,
+        "charge": int(charge),
+        "spin": spin,
+        "threads": threads,
+        "max_cycle": int(max_cycle),
+        "max_atoms": int(max_atoms),
+    }, ensure_ascii=False)
+    env = os.environ.copy()
+    t_use = str(threads or _default_threads(mode_key))
+    env["OMP_NUM_THREADS"] = t_use
+    env["OPENBLAS_NUM_THREADS"] = "1"
+    env["MKL_NUM_THREADS"] = "1"
+
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(os.path.abspath(__file__)), "--worker-json"],
+            input=payload,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return None, f"DFT_TIMEOUT: 单点计算超过 {timeout}s（建议改用 mode='fast' RI-B3LYP）"
+    except Exception as exc:                              # noqa: BLE001
+        return None, f"DFT_WORKER_LAUNCH_FAILED: {exc}"
+
+    stdout = (proc.stdout or "").strip()
+    stderr = (proc.stderr or "").strip()
+    if proc.returncode != 0 or not stdout:
+        tail = (stderr or stdout)[-240:].replace("\n", " ")
+        if "malloc" in tail.lower() or "memory" in tail.lower():
+            return None, f"DFT_OOM: 子进程内存不足（{tail}），请改用 mode='fast' (RI-B3LYP/def2-SVP)"
+        return None, f"DFT_WORKER_CRASHED (rc={proc.returncode}): {tail or '子进程异常退出'}"
+
+    try:
+        last_line = stdout.splitlines()[-1]
+        data = json.loads(last_line)
+        return data.get("res"), data.get("why")
+    except Exception as exc:                              # noqa: BLE001
+        return None, f"DFT_WORKER_BAD_OUTPUT: {exc}"
+
+
 if __name__ == "__main__":
-    import json
-    import sys
+    if "--worker-json" in sys.argv:
+        raw = sys.stdin.read()
+        req = json.loads(raw)
+        res, why = _single_point_inprocess(
+            req["xyz_block"],
+            mode=req.get("mode", "fast"),
+            charge=req.get("charge", 0),
+            spin=req.get("spin"),
+            threads=req.get("threads"),
+            max_cycle=req.get("max_cycle", 120),
+            max_atoms=req.get("max_atoms", MAX_INTERACTIVE_ATOMS),
+        )
+        sys.stdout.write(json.dumps({"res": res, "why": why}, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+        raise SystemExit(0)
 
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")

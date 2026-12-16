@@ -19,7 +19,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { discoverModels, downloadShortlistExport } from '../api'
+import { copyTextSafe, discoverModels, downloadShortlistExport } from '../api'
 import type {
   AnchorType,
   ConversationThread,
@@ -161,12 +161,10 @@ export const GlassDrawer: React.FC<Props> = ({
           `| ${i + 1} | ${m.core} | ${m.subs || '-'} | ${m.HOMO_eV ?? '-'} | ${m.dipole_D ?? '-'} | ${m.logP ?? '-'} | ${m.SA ?? '-'} | \`${m.smiles}\` |`,
       ),
     ]
-    try {
-      await navigator.clipboard.writeText(lines.join('\n'))
+    const ok = await copyTextSafe(lines.join('\n'))
+    if (ok) {
       setExported(true)
       setTimeout(() => setExported(false), 1800)
-    } catch {
-      // ignore
     }
   }
 

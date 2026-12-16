@@ -319,6 +319,9 @@ class DeviceCalibRecord(BaseModel):
 class DevicePVReq(DesignBrief):
     smiles_list: list[str] = Field(..., description="要进行分子→器件多尺度物理评估的 SAM SMILES 列表（最多 10 个）")
     names: list[str] = Field(default_factory=list, description="可选与 smiles_list 一一对应的分子名称")
+    homo_list: list[Optional[float]] = Field(default_factory=list, description="可选与 smiles_list 一一对应的实算/指定分子 HOMO (eV)，传入时优先覆盖默认查表值")
+    lumo_list: list[Optional[float]] = Field(default_factory=list, description="可选与 smiles_list 一一对应的实算/指定分子 LUMO (eV)，传入时优先覆盖默认查表值")
+    dipole_list: list[Optional[float]] = Field(default_factory=list, description="可选与 smiles_list 一一对应的实算/指定分子偶极 (D)")
     eg_eV: float = Field(1.55, ge=1.15, le=2.10, description="目标钙钛矿带隙 Eg (eV)，默认 1.55")
     substrate: Literal["ITO", "ITO/NiOx", "FTO"] = Field(
         "ITO",
@@ -1151,8 +1154,12 @@ def _run_fast_dft_impl(req: FastDFTReq, on_progress=None):
         lp, _ = calc_logp(smi)
         near = ref_kb.nearest(smi)
 
-        # def2-SVP 档位优先命中已有真 DFT 真值表（零等待）
+        # def2-SVP 档位优先命中已有完整真 DFT 缓存（需同时含 HOMO 与 LUMO；若 821 缓存缺 LUMO 且本机装有 PySCF，
+        # 自动用 fast RI-B3LYP/def2-SVP 补算一次并回写缓存，既拿到真实 LUMO/Gap 又避免模型误切耗时的 exact 模式）
         cached_hit = DT.lookup(smi) if (not req.force and req.mode in ("fast", "exact")) else None
+        if cached_hit is not None and cached_hit.get("LUMO_eV") is None and PYT.is_available():
+            _emit(f"DFT 验真 {idx}/{len(smis)} ({core})：821 真值缓存缺 LUMO，自动用快速 RI-B3LYP 补齐 LUMO/Gap…")
+            cached_hit = None
         if cached_hit is not None:
             _emit(f"DFT 验真 {idx}/{len(smis)} ({core})：命中真 DFT 缓存，直接返回真值")
             homo_v = cached_hit["HOMO_eV"]
@@ -1402,6 +1409,31 @@ def _predict_device_pv_impl(req: DevicePVReq, on_progress=None):
         disp_name = given_name or core
 
         hl = _resolve_homo_lumo_for_device(smi)
+        # 若调用方显式传入刚算完或用户指定的 HOMO/LUMO/偶极覆盖值，优先采用覆盖值（彻底杜绝保留旧输入）
+        ov_h = req.homo_list[idx - 1] if (idx - 1 < len(req.homo_list) and req.homo_list[idx - 1] is not None) else None
+        ov_l = req.lumo_list[idx - 1] if (idx - 1 < len(req.lumo_list) and req.lumo_list[idx - 1] is not None) else None
+        ov_d = req.dipole_list[idx - 1] if (idx - 1 < len(req.dipole_list) and req.dipole_list[idx - 1] is not None) else None
+        if ov_h is not None and math.isfinite(float(ov_h)):
+            if hl.get("error"):
+                hl = {
+                    "homo_eV": float(ov_h),
+                    "lumo_eV": float(ov_l) if (ov_l is not None and math.isfinite(float(ov_l))) else None,
+                    "dft_dipole_D": float(ov_d) if (ov_d is not None and math.isfinite(float(ov_d))) else None,
+                    "metric_source": "dft_override",
+                    "dft_source": "explicit_input",
+                }
+            else:
+                hl = dict(hl)
+                hl["homo_eV"] = float(ov_h)
+                hl["metric_source"] = hl.get("metric_source") if str(hl.get("metric_source") or "").startswith("dft_") else "dft_override"
+                hl["dft_source"] = "explicit_input"
+        if not hl.get("error"):
+            if ov_l is not None and math.isfinite(float(ov_l)):
+                hl = dict(hl)
+                hl["lumo_eV"] = float(ov_l)
+            if ov_d is not None and math.isfinite(float(ov_d)):
+                hl = dict(hl)
+                hl["dft_dipole_D"] = float(ov_d)
         if hl.get("error"):
             items.append({"input_index": idx, "name": disp_name, "core": core, "smiles": smi, "error": hl["error"]})
             continue
@@ -1475,25 +1507,10 @@ def predict_device_pv(req: DevicePVReq):
     return _predict_device_pv_impl(req)
 
 
-def _mol_to_topology_mermaid(mol) -> str:
-    """纯 RDKit 生成轻量 Mermaid 分子图拓扑，无第三方私包依赖。"""
-    lines = ["graph LR"]
-    for a in mol.GetAtoms():
-        idx = a.GetIdx()
-        sym = a.GetSymbol()
-        arom = "*" if a.GetIsAromatic() else ""
-        lines.append(f'  a{idx}["{sym}{idx}{arom}"]')
-    bmap = {1.0: "---", 1.5: "-.-", 2.0: "===", 3.0: "==="}
-    for b in mol.GetBonds():
-        u, v = b.GetBeginAtomIdx(), b.GetEndAtomIdx()
-        sym = bmap.get(round(float(b.GetBondTypeAsDouble()), 1), "---")
-        lines.append(f"  a{u} {sym} a{v}")
-    return "\n".join(lines)
-
-
 @app.post("/tools/check_synthesizability", summary="显式分子图拓扑与合成可行性评估")
 def check_synthesizability(req: SynthReq):
     """结合 RDKit SA（阈值 <= 2.5）、结构风险标、SAM 偶联线索与显式分子图拓扑，由大模型完成简易逆合成与可合成性推断（ADR-0010）。"""
+    import molecode
     import structural as ST
 
     sa_dir = str(HERE.parent / "skills" / "sa-score")
@@ -1511,7 +1528,7 @@ def check_synthesizability(req: SynthReq):
             continue
         sa_v, _ = sa(smi)
         ann = ST.annotate(smi)
-        mc_graph = _mol_to_topology_mermaid(mol)
+        mc_graph = molecode.mol_to_mermaid(mol)
         subs = ann.get("subs") or []
         core = B.core_of(smi)
         risks = []

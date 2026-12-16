@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
+import rehypeKatex from 'rehype-katex'
 import remarkGfm from 'remark-gfm'
+import remarkMath from 'remark-math'
+import 'katex/dist/katex.min.css'
 import {
   Atom,
   BookOpen,
@@ -108,8 +111,10 @@ const summarizeToolsForHistory = (tools?: ToolEvent[]): string => {
         if (it.error || typeof it.smiles !== 'string' || !it.smiles) continue
         const nm = it.name || it.core || it.backbone || 'SAM'
         const rk = it.rank ? `#${it.rank} ` : ''
-        const homo = typeof it.HOMO_eV === 'number' ? ` HOMO=${it.HOMO_eV.toFixed(2)}` : ''
-        lines.push(`- [${tag}] ${rk}${String(nm)}${homo} SMILES=${it.smiles}`)
+        const homo = typeof it.HOMO_eV === 'number' ? ` HOMO=${it.HOMO_eV.toFixed(3)}` : ''
+        const lumo = typeof it.LUMO_eV === 'number' ? ` LUMO=${it.LUMO_eV.toFixed(3)}` : ''
+        const dip = typeof it.dipole_D === 'number' ? ` dip=${it.dipole_D.toFixed(2)}D` : ''
+        lines.push(`- [${tag}] ${rk}${String(nm)}${homo}${lumo}${dip} SMILES=${it.smiles}`)
       }
     }
   }
@@ -135,6 +140,20 @@ const stripBulkyTools = (msgs: ChatMessage[]): ChatMessage[] =>
         }
       : m,
   )
+
+const normalizeMathDelimiters = (md: string): string => {
+  if (!md) return ''
+  // Protect fenced code blocks and inline code spans before converting \[...\] and \(...\) to $$...$$ and $...$
+  const parts = md.split(/(```[\s\S]*?```|`[^`\n]+`)/g)
+  return parts
+    .map((seg, i) => {
+      if (i % 2 === 1) return seg
+      return seg
+        .replace(/\\\[([\s\S]*?)\\\]/g, (_m, body) => `\n$$\n${String(body).trim()}\n$$\n`)
+        .replace(/\\\((.+?)\\\)/g, (_m, body) => `$${String(body).trim()}$`)
+    })
+    .join('')
+}
 
 const ReasoningBlock: React.FC<{ text: string; streaming: boolean }> = ({ text, streaming }) => {
   const [open, setOpen] = useState(streaming)
@@ -655,8 +674,12 @@ export default function App() {
 
   const handlePredictDevice = (item: MoleculeItem) => {
     const label = item.name ? `${item.name}（${item.core}）` : item.core
+    const hlNote =
+      item.HOMO_eV != null && Number.isFinite(item.HOMO_eV) && item.LUMO_eV != null && Number.isFinite(item.LUMO_eV)
+        ? `（使用最新实算 HOMO=${item.HOMO_eV.toFixed(3)} eV、LUMO=${item.LUMO_eV.toFixed(3)} eV）`
+        : ''
     sendMessage(
-      `请调用 predict_device_pv（1D-PDD 偏微分方程）评估 ${label}（SMILES: \`${item.smiles}\`）在当前钙钛矿 VBM=${brief.perovskite_vbm} eV 下的 Voc/Jsc/FF/PCE、空穴势垒 Φ_b 与界面诊断徽章。`,
+      `请调用 predict_device_pv（1D-PDD 偏微分方程）评估 ${label}（SMILES: \`${item.smiles}\`）${hlNote}在当前钙钛矿 VBM=${brief.perovskite_vbm} eV 下的 Voc/Jsc/FF/PCE、空穴势垒 Φ_b 与界面诊断徽章。`,
     )
   }
 
@@ -1282,8 +1305,20 @@ export default function App() {
 
                       {/* Assistant Markdown Analysis */}
                       {m.content && (
-                        <div className="lab-prose text-[14px] text-slate-800 bg-white rounded-2xl rounded-tl-sm border border-[#E4E9F0] px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-                          <ReactMarkdown remarkPlugins={[remarkGfm]}>{m.content}</ReactMarkdown>
+                        <div className="lab-prose text-[14px] text-slate-800 bg-white rounded-2xl rounded-tl-sm border border-[#E4E9F0] px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] overflow-x-auto">
+                          <ReactMarkdown
+                            remarkPlugins={[remarkGfm, remarkMath]}
+                            rehypePlugins={[[rehypeKatex, { strict: false, throwOnError: false }]]}
+                            components={{
+                              table: ({ children }) => (
+                                <div className="overflow-x-auto my-2">
+                                  <table>{children}</table>
+                                </div>
+                              ),
+                            }}
+                          >
+                            {normalizeMathDelimiters(m.content)}
+                          </ReactMarkdown>
                         </div>
                       )}
 

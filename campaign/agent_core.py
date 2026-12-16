@@ -441,7 +441,7 @@ class AgentState(TypedDict):
 
 
 def run_agent_turn(history: list[dict], user_text: str, active_cid: str | None = None,
-                   model: str = "step-5", base_url: str = "https://co.air-outer.com",
+                   model: str = "gpt-4o-mini", base_url: str = "https://api.openai.com/v1",
                    api_key: str = "", no_proxy: bool = True, max_steps: int = 6) -> dict:
     """用 LangGraph 执行一轮完整的多步工具调用对话，返回 reply + tool_logs + artifacts。"""
     from langgraph.graph import END, StateGraph

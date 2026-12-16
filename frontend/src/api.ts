@@ -1,5 +1,30 @@
 import type { CoreBenchmark, DesignBrief, ModelOption, MoleculeItem, SynthItem } from './types'
 
+export async function copyTextSafe(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    // fallback below for HTTP LAN access (non-secure context)
+  }
+  try {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.style.position = 'fixed'
+    ta.style.left = '-9999px'
+    document.body.appendChild(ta)
+    ta.focus()
+    ta.select()
+    const ok = document.execCommand('copy')
+    ta.remove()
+    return ok
+  } catch {
+    return false
+  }
+}
+
 export async function fetchModels(): Promise<ModelOption[]> {
   const res = await fetch('/api/models')
   if (!res.ok) return []

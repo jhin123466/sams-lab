@@ -204,10 +204,19 @@ def _run_xtb(xtb_bin: str, xyz_text: str, extra_args: List[str], timeout: int = 
         env["OMP_NUM_THREADS"] = "2"
         env["MKL_NUM_THREADS"] = "2"
         try:
-            proc = subprocess.run(cmd, cwd=td, env=env, capture_output=True, text=True, timeout=timeout)
+            proc = subprocess.run(
+                cmd,
+                cwd=td,
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+            )
         except Exception as exc:
             return {"ok": False, "reason": str(exc)}
-        out = proc.stdout + "\n" + proc.stderr
+        out = (proc.stdout or "") + "\n" + (proc.stderr or "")
         m_e = re.search(r"TOTAL ENERGY\s+([+-]?\d+\.\d+)\s+Eh", out)
         if not m_e:
             return {"ok": False, "reason": "no_energy"}

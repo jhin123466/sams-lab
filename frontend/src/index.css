@@ -45,15 +45,29 @@
   margin-bottom: 0.45rem;
   line-height: 1.68;
 }
-.lab-prose ul, .lab-prose ol {
+.lab-prose ul {
+  list-style-type: disc;
   margin: 0.45rem 0;
-  padding-left: 1.25rem;
+  padding-left: 1.35rem;
+}
+.lab-prose ol {
+  list-style-type: decimal;
+  margin: 0.45rem 0;
+  padding-left: 1.35rem;
 }
 .lab-prose li {
   margin: 0.2rem 0;
   line-height: 1.6;
 }
-.lab-prose h2, .lab-prose h3 {
+.lab-prose blockquote {
+  margin: 0.5rem 0;
+  padding: 0.35rem 0.75rem;
+  border-left: 3px solid #CBD5E1;
+  background: #F8FAFC;
+  color: #475569;
+  border-radius: 0 0.4rem 0.4rem 0;
+}
+.lab-prose h2, .lab-prose h3, .lab-prose h4 {
   font-weight: 600;
   color: #0F172A;
   margin-top: 0.9rem;
@@ -62,18 +76,20 @@
 .lab-prose table {
   width: 100%;
   border-collapse: collapse;
-  margin: 0.6rem 0;
+  margin: 0.25rem 0;
   font-size: 0.8125rem;
 }
 .lab-prose th, .lab-prose td {
   border: 1px solid #E4E9F0;
   padding: 0.4rem 0.6rem;
   text-align: left;
+  vertical-align: top;
 }
 .lab-prose th {
   background: #F8FAFC;
   font-weight: 600;
   color: #334155;
+  white-space: nowrap;
 }
 .lab-prose code {
   background: #EEF2F7;
@@ -81,6 +97,13 @@
   padding: 0.1rem 0.35rem;
   border-radius: 0.3rem;
   font-size: 0.8em;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.lab-prose .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.25rem 0;
 }
 .lab-prose pre {
   background: #0F172A;

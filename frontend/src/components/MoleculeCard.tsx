@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import { AlertTriangle, Box, Check, Copy, Cpu, FlaskConical, Star, Wand2, Zap } from 'lucide-react'
+import { copyTextSafe } from '../api'
 import type { MoleculeItem } from '../types'
 import { EnergyAlignmentBar } from './EnergyAlignmentBar'
 
@@ -49,12 +50,10 @@ export const MoleculeCard: React.FC<Props> = ({
   const [copied, setCopied] = useState(false)
 
   const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(item.smiles)
+    const ok = await copyTextSafe(item.smiles)
+    if (ok) {
       setCopied(true)
       setTimeout(() => setCopied(false), 1500)
-    } catch {
-      // ignore
     }
   }
 
