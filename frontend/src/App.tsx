@@ -1115,7 +1115,7 @@ export default function App() {
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white border border-[#E4E9F0] text-slate-700 hover:border-[#0B57D0]/50 hover:text-[#0B57D0] transition-colors cursor-pointer"
           >
             <Star className={`w-3.5 h-3.5 ${shortlist.length > 0 ? 'text-[#0B57D0] fill-[#0B57D0]' : ''}`} />
-            <span className="hidden sm:inline">Shortlist</span>
+            <span className="hidden sm:inline">收藏夹</span>
             {shortlist.length > 0 && (
               <span className="font-mono text-[10px] px-1.5 rounded-full bg-[#0B57D0] text-white">
                 {shortlist.length}
@@ -1207,7 +1207,7 @@ export default function App() {
                     ③ 步进协同设计
                   </div>
                   <p className="text-xs text-slate-500 leading-relaxed">
-                    先看主要骨架真 DFT 基准表自选骨架、链长与取代模式，再每步出 10 个候选迭代沉淀 Shortlist。
+                    先看主要骨架真 DFT 基准表自选骨架、链长与取代模式，再每步出 10 个候选迭代沉淀收藏夹。
                   </p>
                 </button>
 

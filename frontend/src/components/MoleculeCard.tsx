@@ -235,7 +235,7 @@ export const MoleculeCard: React.FC<Props> = ({
           }`}
         >
           <Star className={`w-3.5 h-3.5 ${isPinned ? 'fill-white' : ''}`} />
-          {isPinned ? '已在 Shortlist' : '收入 Shortlist'}
+          {isPinned ? '已在收藏夹' : '加入收藏夹'}
         </button>
 
         <div className="flex items-center gap-1">

@@ -150,7 +150,7 @@ export const GlassDrawer: React.FC<Props> = ({
 
   const exportMarkdown = async () => {
     const lines = [
-      `# SAMs 钦点短名单（Shortlist）`,
+      `# SAMs 收藏夹`,
       `- 钙钛矿 VBM: ${brief.perovskite_vbm.toFixed(2)} eV（紧对齐窗 [${(brief.perovskite_vbm + 0.01).toFixed(2)}, ${(brief.perovskite_vbm + 0.10).toFixed(2)}] eV）`,
       `- 偶极窗: ${brief.dipole_min}–${brief.dipole_max} D | logP 窗: ${brief.logp_min}–${brief.logp_max} | SA <= ${brief.sa_max}`,
       '',
@@ -204,7 +204,7 @@ export const GlassDrawer: React.FC<Props> = ({
             }`}
           >
             <Star className="w-3.5 h-3.5" />
-            短名单
+            收藏夹
             {shortlist.length > 0 && (
               <span className="font-mono text-[10px] px-1 rounded-full bg-[#0B57D0] text-white">
                 {shortlist.length}
@@ -255,9 +255,9 @@ export const GlassDrawer: React.FC<Props> = ({
             {shortlist.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-300 bg-white/60 p-8 text-center space-y-2">
                 <Star className="w-6 h-6 text-slate-300 mx-auto" />
-                <div className="text-sm font-medium text-slate-700">Shortlist 还是空的</div>
+                <div className="text-sm font-medium text-slate-700">收藏夹还是空的</div>
                 <div className="text-xs text-slate-500">
-                  在对话中的任意候选分子卡片上点击「收入 Shortlist」，即可在此对比物理指标并一键发起合成审查。
+                  在对话中的任意候选分子卡片上点击「加入收藏夹」，即可在此对比物理指标并一键发起合成审查。
                 </div>
               </div>
             ) : (
@@ -319,7 +319,7 @@ export const GlassDrawer: React.FC<Props> = ({
                           <button
                             onClick={() => onRemoveShortlist(m.smiles)}
                             className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                            title="移出 Shortlist"
+                            title="移出收藏夹"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
