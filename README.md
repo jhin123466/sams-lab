@@ -85,25 +85,31 @@ Use [`uv`](https://docs.astral.sh/uv/) to create a clean, standalone `.venv` (Py
      uv pip install --python .venv/bin/python -r requirements.txt
      ```
 
-3. **Configure `xtb` (kept separate from `.venv`)**:
-   Download a standalone binary from [grimme-lab/xtb Releases](https://github.com/grimme-lab/xtb/releases) or install it into a dedicated minimal Conda env (`conda create -y -n xtb_only -c conda-forge xtb`), then put `xtb` on `PATH` or point `PEROV_XTB_BIN` to the executable:
-   ```powershell
-   # Windows PowerShell example (optional: persist via [Environment]::SetEnvironmentVariable)
-   $env:PEROV_XTB_BIN = "C:\path\to\xtb\bin\xtb.exe"
-   ```
-   ```bash
-   # Linux / macOS example
-   export PEROV_XTB_BIN="/path/to/xtb"
-   ```
+3. **Configure `xtb` (`xtb` is a standalone binary, not installed by `uv`/`pip`)**:
+   - **Option A — Reuse an existing Conda `xtb`** (keeps `.venv` isolated from Conda DLLs):
+     ```powershell
+     # Windows PowerShell (run once, then open a new terminal; takes effect permanently)
+     [Environment]::SetEnvironmentVariable("PEROV_XTB_BIN", "C:\Users\<YOU>\miniconda3\envs\<ENV>\Library\bin\xtb.exe", "User")
+     ```
+   - **Option B — Standalone download (no Conda needed)**: download the release archive from [grimme-lab/xtb Releases](https://github.com/grimme-lab/xtb/releases), extract it, and point `PEROV_XTB_BIN` to `bin\xtb.exe` (Windows) or `bin/xtb` (Linux/macOS):
+     ```powershell
+     # Windows PowerShell (permanent user env var)
+     [Environment]::SetEnvironmentVariable("PEROV_XTB_BIN", "C:\path\to\xtb\bin\xtb.exe", "User")
+     ```
+     ```bash
+     # Linux / macOS (add to ~/.bashrc or ~/.zshrc)
+     export PEROV_XTB_BIN="/path/to/xtb/bin/xtb"
+     ```
+   > `molecode` is already included in `requirements.txt` and installs automatically via `uv` (with an automatic pure-RDKit fallback if absent).
 
-4. **Verify PyTorch & Surrogate Imports**:
+4. **Verify Environment (`torch`, `molecode`, and `xtb`)**:
    ```powershell
    # Windows
-   .\.venv\Scripts\python.exe -c "import rdkit, numpy, scipy, torch; print('OK:', torch.__version__, 'cuda:', torch.cuda.is_available())"
+   .\.venv\Scripts\python.exe -c "import rdkit, numpy, scipy, torch, molecode; print('OK:', torch.__version__, 'cuda:', torch.cuda.is_available()); from skills.conformer3d.conformer3d import _xtb_bin; print('xtb:', _xtb_bin())"
    ```
    ```bash
    # Linux / macOS
-   ./.venv/bin/python -c "import rdkit, numpy, scipy, torch; print('OK:', torch.__version__, 'cuda:', torch.cuda.is_available())"
+   ./.venv/bin/python -c "import rdkit, numpy, scipy, torch, molecode; print('OK:', torch.__version__, 'cuda:', torch.cuda.is_available()); from skills.conformer3d.conformer3d import _xtb_bin; print('xtb:', _xtb_bin())"
    ```
 
 ### 3. Launch SAMs Lab (Single Port `8000`)

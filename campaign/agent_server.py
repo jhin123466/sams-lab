@@ -1507,10 +1507,30 @@ def predict_device_pv(req: DevicePVReq):
     return _predict_device_pv_impl(req)
 
 
+def _mol_to_topology_mermaid(mol) -> str:
+    """优先使用 molecode；若未安装则自动回退到纯 RDKit Mermaid 拓扑。"""
+    try:
+        import molecode
+
+        return molecode.mol_to_mermaid(mol)
+    except Exception:                                 # noqa: BLE001
+        lines = ["graph LR"]
+        for a in mol.GetAtoms():
+            idx = a.GetIdx()
+            sym = a.GetSymbol()
+            arom = "*" if a.GetIsAromatic() else ""
+            lines.append(f'  a{idx}["{sym}{idx}{arom}"]')
+        bmap = {1.0: "---", 1.5: "-.-", 2.0: "===", 3.0: "==="}
+        for b in mol.GetBonds():
+            u, v = b.GetBeginAtomIdx(), b.GetEndAtomIdx()
+            conn = bmap.get(b.GetBondTypeAsDouble(), "---")
+            lines.append(f"  a{u} {conn} a{v}")
+        return "\n".join(lines)
+
+
 @app.post("/tools/check_synthesizability", summary="显式分子图拓扑与合成可行性评估")
 def check_synthesizability(req: SynthReq):
     """结合 RDKit SA（阈值 <= 2.5）、结构风险标、SAM 偶联线索与显式分子图拓扑，由大模型完成简易逆合成与可合成性推断（ADR-0010）。"""
-    import molecode
     import structural as ST
 
     sa_dir = str(HERE.parent / "skills" / "sa-score")
@@ -1528,7 +1548,7 @@ def check_synthesizability(req: SynthReq):
             continue
         sa_v, _ = sa(smi)
         ann = ST.annotate(smi)
-        mc_graph = molecode.mol_to_mermaid(mol)
+        mc_graph = _mol_to_topology_mermaid(mol)
         subs = ann.get("subs") or []
         core = B.core_of(smi)
         risks = []
