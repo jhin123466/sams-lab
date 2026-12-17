@@ -76,18 +76,18 @@ python -c "import torch, rdkit, mace; print(torch.__version__, torch.cuda.is_ava
 ### 5. Launch (Single Port `8000`)
 
 ```bash
-conda env config vars set SAMS_AGENT_HOST=127.0.0.1 OMP_STACKSIZE=1G   # once; re-activate afterwards
+conda env config vars set OMP_STACKSIZE=1G   # once; re-activate afterwards
 conda activate sams-lab
 python campaign/agent_server.py
 ```
 
 Open `http://127.0.0.1:8000` → **Settings (设置)** → choose an LLM endpoint (DeepSeek, Ollama, OpenRouter, or any OpenAI-compatible API) and enter the API key. `OPENAI_API_KEY`, `OLLAMA_API_KEY`, or `SAMS_API_KEY` are also read from the environment.
 
-> Without `SAMS_AGENT_HOST=127.0.0.1` the server binds `0.0.0.0` and is reachable from your LAN.
+> The server binds `127.0.0.1` by default. Set `SAMS_AGENT_HOST=0.0.0.0` only if you intend to expose it on your LAN.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `SAMS_AGENT_HOST` / `SAMS_AGENT_PORT` | `0.0.0.0` / `8000` | Bind address |
+| `SAMS_AGENT_HOST` / `SAMS_AGENT_PORT` | `127.0.0.1` / `8000` | Bind address |
 | `PEROV_XTB_BIN` | `xtb` on `PATH` | Only needed if `xtb` is not in the env |
 | `PEROV_MACE_DEVICE` | `cpu` | Set `cuda` to run MACE dipole on GPU |
 | `OMP_NUM_THREADS` / `OMP_STACKSIZE` | — | xtb threads / stack (`1G` avoids xtb crashes) |

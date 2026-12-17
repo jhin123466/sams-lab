@@ -49,7 +49,7 @@ from design_brief import DesignBrief, format_physical_item  # noqa: E402
 
 FRONTEND_DIST = HERE.parent / "frontend" / "dist"
 
-HOST = os.environ.get("SAMS_AGENT_HOST", "0.0.0.0")
+HOST = os.environ.get("SAMS_AGENT_HOST", "127.0.0.1")  # set 0.0.0.0 explicitly to expose on LAN
 PORT = int(os.environ.get("SAMS_AGENT_PORT", "8000"))
 PUBLIC_BASE = os.environ.get("SAMS_AGENT_PUBLIC_BASE", f"http://127.0.0.1:{PORT}")
 
