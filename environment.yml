@@ -1,0 +1,10 @@
+name: sams-lab
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - xtb>=6.7
+  - pip
+  - pip:
+      - torch==2.5.1
+      - -r requirements.txt

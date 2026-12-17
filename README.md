@@ -46,84 +46,27 @@ cd sams-lab
 git lfs pull
 ```
 
-### 2. Create an Isolated Environment with `uv` & Install Dependencies
+### 2. Create Conda Environment & Install Dependencies
 
-Use [`uv`](https://docs.astral.sh/uv/) to create a clean, standalone `.venv` (Python 3.11). 
+Create a dedicated Conda environment with Python 3.11, `xtb` (from `conda-forge`), and all Python dependencies (including `torch`, `mace-torch`, `rdkit`, and `molecode`):
 
-1. **Install `uv`** (skip if already installed):
-   - Windows (PowerShell):
-     ```powershell
-     powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
-     ```
-   - Linux / macOS:
-     ```bash
-     curl -LsSf https://astral.sh/uv/install.sh | sh
-     ```
+```bash
+conda env create -f environment.yml
+conda activate sams-lab
+```
 
-2. **Create `.venv` and install PyTorch + `requirements.txt`**:
-   - **Windows (PowerShell)** — first ensure [Microsoft Visual C++ 2015–2022 Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe) is installed and run `conda deactivate` if a Conda env is active:
-     ```powershell
-     uv venv .venv --python 3.11
+If you have an NVIDIA GPU, optionally switch PyTorch to the CUDA wheel after activation:
 
-     # NVIDIA GPU (CUDA 12.4; use cu121 for older drivers)
-     uv pip install --python .venv\Scripts\python.exe torch==2.5.1 --index-url https://download.pytorch.org/whl/cu124
-     # Or CPU-only:
-     # uv pip install --python .venv\Scripts\python.exe torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
-
-     uv pip install --python .venv\Scripts\python.exe -r requirements.txt
-     ```
-     > **Windows troubleshooting**: if a very old CPU still reports `fbgemm.dll` (`WinError 127`), downgrade PyTorch to `torch==2.3.1` (`cu121` or `cpu`).
-   - **Linux / macOS**:
-     ```bash
-     uv venv .venv --python 3.11
-
-     # Linux NVIDIA GPU (CUDA 12.4)
-     uv pip install --python .venv/bin/python torch==2.5.1 --index-url https://download.pytorch.org/whl/cu124
-     # Or CPU / macOS:
-     # uv pip install --python .venv/bin/python torch==2.5.1
-
-     uv pip install --python .venv/bin/python -r requirements.txt
-     ```
-
-3. **Configure `xtb` (`xtb` is a standalone binary, not installed by `uv`/`pip`)**:
-   - **Option A — Reuse an existing Conda `xtb`** (keeps `.venv` isolated from Conda DLLs):
-     ```powershell
-     # Windows PowerShell (run once, then open a new terminal; takes effect permanently)
-     [Environment]::SetEnvironmentVariable("PEROV_XTB_BIN", "C:\Users\<YOU>\miniconda3\envs\<ENV>\Library\bin\xtb.exe", "User")
-     ```
-   - **Option B — Standalone download (no Conda needed)**: download the release archive from [grimme-lab/xtb Releases](https://github.com/grimme-lab/xtb/releases), extract it, and point `PEROV_XTB_BIN` to `bin\xtb.exe` (Windows) or `bin/xtb` (Linux/macOS):
-     ```powershell
-     # Windows PowerShell (permanent user env var)
-     [Environment]::SetEnvironmentVariable("PEROV_XTB_BIN", "C:\path\to\xtb\bin\xtb.exe", "User")
-     ```
-     ```bash
-     # Linux / macOS (add to ~/.bashrc or ~/.zshrc)
-     export PEROV_XTB_BIN="/path/to/xtb/bin/xtb"
-     ```
-   > `molecode` is already included in `requirements.txt` and installs automatically via `uv` (with an automatic pure-RDKit fallback if absent).
-
-4. **Verify Environment (`torch`, `molecode`, and `xtb`)**:
-   ```powershell
-   # Windows
-   .\.venv\Scripts\python.exe -c "import rdkit, numpy, scipy, torch, molecode; print('OK:', torch.__version__, 'cuda:', torch.cuda.is_available()); from skills.conformer3d.conformer3d import _xtb_bin; print('xtb:', _xtb_bin())"
-   ```
-   ```bash
-   # Linux / macOS
-   ./.venv/bin/python -c "import rdkit, numpy, scipy, torch, molecode; print('OK:', torch.__version__, 'cuda:', torch.cuda.is_available()); from skills.conformer3d.conformer3d import _xtb_bin; print('xtb:', _xtb_bin())"
-   ```
+```bash
+pip install --force-reinstall torch==2.5.1 --index-url https://download.pytorch.org/whl/cu124
+```
 
 ### 3. Launch SAMs Lab (Single Port `8000`)
 
 The prebuilt frontend bundle (`frontend/dist`) is included, so you can launch immediately:
 
-```powershell
-# Windows
-.\.venv\Scripts\python.exe campaign/agent_server.py
-```
-
 ```bash
-# Linux / macOS
-./.venv/bin/python campaign/agent_server.py
+python campaign/agent_server.py
 ```
 
 Open **`http://127.0.0.1:8000`** in your browser, click the **Settings (设置)** icon in the top right, choose or add your LLM endpoint (DeepSeek, Ollama, OpenRouter, or any OpenAI-compatible API), and enter your API key.
@@ -140,14 +83,8 @@ npm run build
 
 ### 5. Run Core Regression Tests
 
-```powershell
-# Windows
-.\.venv\Scripts\python.exe campaign/smoke/test_agent_fixes.py
-```
-
 ```bash
-# Linux / macOS
-./.venv/bin/python campaign/smoke/test_agent_fixes.py
+python campaign/smoke/test_agent_fixes.py
 ```
 
 ## Repository Structure
@@ -174,7 +111,7 @@ sams-lab/
 Core `requirements.txt` stays 100% cross-platform (Windows / macOS / Linux). To enable on-demand `POST /tools/run_fast_dft`, install `pyscf` in Linux, macOS, or Windows WSL2:
 
 ```bash
-uv pip install --python .venv/bin/python -r requirements-dft-linux.txt
+pip install -r requirements-dft-linux.txt
 ```
 
 ## Documentation
