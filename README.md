@@ -48,7 +48,7 @@ git lfs pull
 
 ### 2. Create an Isolated Environment with `uv` & Install Dependencies
 
-Use [`uv`](https://docs.astral.sh/uv/) to create a clean, standalone `.venv` (Python 3.11). **Avoid mixing `pip install torch` inside an existing Conda environment on Windows**, as Conda's `Library\bin` OpenMP / MSVC DLLs frequently cause `OSError: [WinError 127] Error loading "...\torch\lib\fbgemm.dll"`.
+Use [`uv`](https://docs.astral.sh/uv/) to create a clean, standalone `.venv` (Python 3.11). 
 
 1. **Install `uv`** (skip if already installed):
    - Windows (PowerShell):
