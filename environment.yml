@@ -4,6 +4,7 @@ channels:
 dependencies:
   - python=3.11
   - xtb>=6.7
+  - libblas=*=*openblas   # keep: default MKL/Intel-OpenMP clashes with pip torch on Windows (fbgemm.dll WinError 127)
   - pip
   - pip:
       - torch==2.5.1

@@ -13,15 +13,15 @@ An interactive human-in-the-loop discovery platform for self-assembled monolayer
    - **19 aromatic cores** (planar, angular isomers including true `[c,g]` 4PADCB & `[a,c]` A-4PADCB, plus 3D spiro/butterfly anti-aggregation cores) — **100% precomputed at `B3LYP/def2-SVP @ GFN2-xTB`**.
    - **821 unified DFT library** + **269 read-only literature SAM reference library** (100% unified `RI-B3LYP(b3lypg)/def2-SVP @ GFN2-xTB` true DFT overwrite; total **944 unique DFT truth molecules**; never mixes heterogeneous literature HOMO/LUMO values; Shockley–Queisser `>33.7%` tandem PCEs explicitly flagged).
    - Every candidate card explicitly displays a **`DFT 真值`** (B3LYP/def2-SVP truth hit) or **`代理预测`** (surrogate prediction, with OOD calibration alerts for `SO2Me / CF3 / CN / N`) badge.
-3. **Four Main Interactive Workflows**
+3. **Main Interactive Workflows**
    - **① Quick Design**: Instant lookup across the 269 literature library and 821 DFT library.
    - **② Full Exploration**: 3-stage physical funnel across 19 cores (VBM-reachable DFT core pre-selection → 11 chemical hard rules + cheap RDKit 2D SA/logP pre-filter → focused xTB+GPU scoring with strictly valid JSON LLM receipts).
-   - **③ Stepwise Co-Design**: User-selected core from the 19-core DFT benchmark drawer, alkyl chain length (`2C/3C/4C/6C`), substitution mode (`symmetric` / `mono` / `asymmetric`), strict positional scanning (`strict_subs`), cross-round deduplication (`DesignSession`), and curated `Shortlist`.
+   - **③ Stepwise Co-Design**: User-selected core from the 19-core DFT benchmark drawer, alkyl chain length (`2C/3C/4C/6C`), substitution mode (`symmetric` / `mono` / `asymmetric`), strict positional scanning (`strict_subs`), cross-round deduplication (`DesignSession`), and curated Favorites (`收藏夹`).
    - **④ Local Literature Mechanism KB (`search_mechanism_kb`)**: Pure-CPU hybrid RRF retrieval (`char_wb` TF-IDF + chemical-aware vectorized Sparse BM25 + entity/DOI boost) over **439 papers / 2,766 structured mechanisms** (`565 KB` compact corpus, **7.55 ms** median latency, `hit@1 = 0.641`, `hit@5 = 0.922`, `MRR@10 = 0.761`), rendering DOI-linked evidence cards with verbatim quotes and measured/calculated basis badges.
    - **⑤ On-Demand Fast DFT (`run_fast_dft` via `skills/pyscf-dft`)**: Native PySCF single-point verification (`RI-B3LYP(b3lypg)/def2-SVP @ GFN2-xTB`, ~15–45 s/mol on Linux/macOS/WSL2 CPU, `0.0003 eV` diff vs Gaussian 16 on carbazole). Results auto-write into both the DFT truth layer and calibration ledger (`dft_ledger.csv` / `homo_family_cal.json`).
    - **⑥ Multi-Scale Molecule → Device Physics Engine (`predict_device_pv` via `skills/device-physics`)**: Pure-Python vectorized 1D steady-state Scharfetter–Gummel Poisson–Drift–Diffusion (1B 1D-PDD) PDE solver with `ITO / ITO/NiOx / FTO` substrate presets, 237 precomputed rigid-headgroup `GFN2-xTB` descriptors, three independent interface diagnostic badges (`Area_mol`, `ESP_min_top`, `ΔG_H2O/HA`), and multi-fidelity 1B single-lab 3-parameter LOSO calibration (`Voc RMSE 0.0 mV / FF RMSE 0.0%` self-consistency).
 4. **Standalone Modern UI + General/Specialist Synergy + Flexible Backends**
-   - Single-port React + TypeScript + Tailwind SPA (`http://127.0.0.1:8000`) with streaming reasoning display, real-time SSE stage progress indicators, **General / Specialist / Physics-Guard role badges**, offline **3Dmol.js** `GFN2-xTB` conformer viewer modal, energy alignment rulers, 19-core picker, one-click card refinement, multi-thread conversation history, and **CSV / GFN2-xTB 3D SDF** Shortlist export.
+   - Single-port React + TypeScript + Tailwind SPA (`http://127.0.0.1:8000`) with streaming reasoning display, real-time SSE stage progress indicators, **General / Specialist / Physics-Guard role badges**, offline **3Dmol.js** `GFN2-xTB` conformer viewer modal, energy alignment rulers, 19-core picker, one-click card refinement, multi-thread conversation history, and **CSV / GFN2-xTB 3D SDF** Favorites export.
    - Standard **OpenAI-compatible** defaults (**Intern-S1** scientific foundation model + **DeepSeek** `deepseek-chat` / `deepseek-reasoner` with full `reasoning_content` multi-turn tool-call preservation, OpenAI, OpenRouter, vLLM, DashScope, etc.) plus optional **Ollama** (local or cloud) with live model discovery.
 
 ![Quick Design Cards](docs/assets/03_quick_design_cards.png)
@@ -37,55 +37,65 @@ Make sure [Git LFS](https://git-lfs.com/) is installed before cloning so the two
 
 ## Quick Start
 
-### 1. Clone with Git LFS
+Tested on Windows 11 + RTX 3050 (torch 2.5.1+cu124, xtb 6.8.0). Linux / macOS use the same commands.
+
+### 1. Clone (Git LFS required)
 
 ```bash
 git lfs install
 git clone https://github.com/jhin123466/sams-lab.git
 cd sams-lab
-git lfs pull
 ```
 
-### 2. Create Conda Environment & Install Dependencies
+### 2. Create the Conda Environment
 
-Create a dedicated Conda environment with Python 3.11, `xtb` (from `conda-forge`), and all Python dependencies (including `torch`, `mace-torch`, `rdkit`, and `molecode`):
+Installs Python 3.11, `xtb` (conda-forge), PyTorch 2.5.1 and all of `requirements.txt` (incl. `molecode`) in one step:
 
 ```bash
 conda env create -f environment.yml
 conda activate sams-lab
 ```
 
-If you have an NVIDIA GPU, optionally switch PyTorch to the CUDA wheel after activation:
+> `environment.yml` pins `libblas=*=*openblas`. **Do not remove it**: on Windows the default MKL / Intel-OpenMP build conflicts with the pip PyTorch wheel (`WinError 127 ... fbgemm.dll`).
+
+### 3. Optional: Switch PyTorch to CUDA (NVIDIA GPU)
 
 ```bash
-pip install --force-reinstall torch==2.5.1 --index-url https://download.pytorch.org/whl/cu124
+pip install --force-reinstall --no-deps torch==2.5.1 --index-url https://download.pytorch.org/whl/cu124
 ```
 
-### 3. Launch SAMs Lab (Single Port `8000`)
+Install PyTorch only via pip (not `conda install pytorch`), and never into `base` or a shared env.
 
-The prebuilt frontend bundle (`frontend/dist`) is included, so you can launch immediately:
+### 4. Verify
 
 ```bash
+xtb --version
+python -c "import torch, rdkit, mace; print(torch.__version__, torch.cuda.is_available())"
+```
+
+### 5. Launch (Single Port `8000`)
+
+```bash
+conda env config vars set SAMS_AGENT_HOST=127.0.0.1 OMP_STACKSIZE=1G   # once; re-activate afterwards
+conda activate sams-lab
 python campaign/agent_server.py
 ```
 
-Open **`http://127.0.0.1:8000`** in your browser, click the **Settings (设置)** icon in the top right, choose or add your LLM endpoint (DeepSeek, Ollama, OpenRouter, or any OpenAI-compatible API), and enter your API key.
+Open `http://127.0.0.1:8000` → **Settings (设置)** → choose an LLM endpoint (DeepSeek, Ollama, OpenRouter, or any OpenAI-compatible API) and enter the API key. `OPENAI_API_KEY`, `OLLAMA_API_KEY`, or `SAMS_API_KEY` are also read from the environment.
 
-> Environment variables `OPENAI_API_KEY`, `OLLAMA_API_KEY`, or `SAMS_API_KEY` are also supported automatically.
+> Without `SAMS_AGENT_HOST=127.0.0.1` the server binds `0.0.0.0` and is reachable from your LAN.
 
-### 4. Optional: Rebuild Frontend After Editing UI
+| Variable | Default | Purpose |
+|---|---|---|
+| `SAMS_AGENT_HOST` / `SAMS_AGENT_PORT` | `0.0.0.0` / `8000` | Bind address |
+| `PEROV_XTB_BIN` | `xtb` on `PATH` | Only needed if `xtb` is not in the env |
+| `PEROV_MACE_DEVICE` | `cpu` | Set `cuda` to run MACE dipole on GPU |
+| `OMP_NUM_THREADS` / `OMP_STACKSIZE` | — | xtb threads / stack (`1G` avoids xtb crashes) |
 
-```bash
-cd frontend
-npm install
-npm run build
-```
+### 6. Optional
 
-### 5. Run Core Regression Tests
-
-```bash
-python campaign/smoke/test_agent_fixes.py
-```
+- **Tests**: `python campaign/smoke/test_agent_fixes.py`
+- **Rebuild UI** (only after editing `frontend/`; prebuilt `frontend/dist` is included): `cd frontend && npm install && npm run build`
 
 ## Repository Structure
 
@@ -108,9 +118,10 @@ sams-lab/
 
 ## Optional Local PySCF DFT (Linux / macOS / WSL2)
 
-Core `requirements.txt` stays 100% cross-platform (Windows / macOS / Linux). To enable on-demand `POST /tools/run_fast_dft`, install `pyscf` in Linux, macOS, or Windows WSL2:
+Enables `POST /tools/run_fast_dft`. Not available on native Windows.
 
 ```bash
+conda activate sams-lab
 pip install -r requirements-dft-linux.txt
 ```
 
