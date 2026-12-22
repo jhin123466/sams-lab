@@ -1,8 +1,8 @@
 {
-  "n": 645,
+  "n": 646,
   "min_n": 3,
   "ood_abs_thresh": 0.4,
-  "global_offset": -0.2262,
+  "global_offset": -0.2255,
   "cells": {
     "2/7/Br": {
       "n": 6,
@@ -216,7 +216,7 @@
     },
     "?/?": {
       "n": 2,
-      "offset_eV": -0.2262,
+      "offset_eV": -0.2255,
       "raw_bias_eV": 0.0758,
       "mae_eV": 0.0758,
       "ood": false
@@ -709,6 +709,13 @@
       "offset_eV": -0.2813,
       "raw_bias_eV": -0.2813,
       "mae_eV": 0.2813,
+      "ood": false
+    },
+    "d7/Cl": {
+      "n": 1,
+      "offset_eV": -0.2255,
+      "raw_bias_eV": 0.2041,
+      "mae_eV": 0.2041,
       "ood": false
     }
   },

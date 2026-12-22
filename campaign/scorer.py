@@ -40,8 +40,18 @@ try:
 except Exception:                                     # noqa: BLE001
     pass
 
-COLS = ("smiles", "HOMO_eV", "dipole_xtb_D", "axial_cos", "SA", "MW", "logP",
+COLS = ("smiles", "HOMO_eV", "dipole_xtb_D", "dipole_vec_D", "axial_cos", "SA", "MW", "logP",
         "sim_max", "error")
+
+
+def _model_tag() -> str:
+    """读取当前 dipole skill 的模型短标签（如 mdp821 / ft821），用于缓存分桶。"""
+    try:
+        _use("dipole")
+        from dipole import model_tag
+        return model_tag()
+    except Exception:                                 # noqa: BLE001
+        return "ft821"
 
 
 def _use(mod: str) -> None:
@@ -51,7 +61,7 @@ def _use(mod: str) -> None:
 
 
 def _blank(smi: str, err: str = "") -> dict:
-    return {"smiles": smi, "HOMO_eV": "", "dipole_xtb_D": "", "axial_cos": "",
+    return {"smiles": smi, "HOMO_eV": "", "dipole_xtb_D": "", "dipole_vec_D": "", "axial_cos": "",
             "SA": "", "MW": "", "logP": "", "sim_max": "", "error": err}
 
 
@@ -101,7 +111,7 @@ def _local_fsym(smi: str):
 
 
 def _backend_local(smiles_list, seed: int = 42, geo=None, xtb_workers: int = 6, **kw) -> list:
-    """本机：GFN2-xTB 唯一几何与 3D 偶极矢量（6 线程并行）-> tm-homo + MACE(ft821, cuda) + sa + logP + 269 相似度。"""
+    """本机：GFN2-xTB 唯一几何（6 线程并行）-> tm-homo + MACE-MDP 矢量头（批量 GPU/CPU）+ sa + logP + 269 相似度。"""
     from concurrent.futures import ThreadPoolExecutor
 
     _use("conformer3d")
@@ -110,7 +120,8 @@ def _backend_local(smiles_list, seed: int = 42, geo=None, xtb_workers: int = 6, 
     _use("sa-score")
     _use("tm-homo")
     import xtb_cache
-    from dipole import dipole
+    from conformer3d import compute_axial_cos
+    from dipole import dipole_batch
     from mol_logp import logp as calc_logp
     from sa_score import sa
     from tm_homo import homo
@@ -149,6 +160,18 @@ def _backend_local(smiles_list, seed: int = 42, geo=None, xtb_workers: int = 6, 
                     else:
                         geo_err[s] = w
 
+    # 批量计算全部有效构象的 3D 偶极矢量（单次前向，GPU 下显著提速）
+    dip_pred_map: dict = {}
+    batch_smis = [s for s in smiles_list if s in geo_map]
+    if batch_smis:
+        batch_items = [
+            (s, ([a.GetSymbol() for a in geo_map[s].GetAtoms()],
+                 np.asarray(geo_map[s].GetConformer().GetPositions())))
+            for s in batch_smis
+        ]
+        for s, (dres, dwhy) in zip(batch_smis, dipole_batch(batch_items, seed=seed)):
+            dip_pred_map[s] = (dres, dwhy)
+
     out = []
     for smi in smiles_list:
         rec = _blank(smi)
@@ -165,15 +188,23 @@ def _backend_local(smiles_list, seed: int = 42, geo=None, xtb_workers: int = 6, 
                 rec["error"] = f"GEOM: {geo_err.get(smi) or 'NO_CONFORMER'}"
                 out.append(rec)
                 continue
-            geom = ([a.GetSymbol() for a in mol.GetAtoms()],
-                    np.asarray(mol.GetConformer().GetPositions()))
-            d, why = dipole(smi, geom=geom)
-            rec["dipole_xtb_D"] = round(float(d), 4) if d is not None else ""
-            if d is None:
+            dres, why = dip_pred_map.get(smi, (None, "INFERENCE_FAILED"))
+            if dres is not None:
+                rec["dipole_xtb_D"] = round(float(dres["dipole_D"]), 4)
+                if dres.get("vec_D") is not None:
+                    rec["dipole_vec_D"] = dres["vec_D"]
+            else:
                 rec["error"] = f"DIPOLE: {why}"
             dinfo = dip_map.get(smi)
             if dinfo and dinfo.get("axial_cos") is not None:
                 rec["axial_cos"] = round(float(dinfo["axial_cos"]), 4)
+            elif dres is not None and dres.get("vec_D") is not None:
+                try:
+                    acos = compute_axial_cos(mol, dres["vec_D"])
+                    if acos is not None:
+                        rec["axial_cos"] = round(float(acos), 4)
+                except Exception:                     # noqa: BLE001
+                    pass
 
             heavy = Chem.RemoveHs(mol)
             sa_v, sa_why = sa(smi)
@@ -211,13 +242,15 @@ BACKENDS = {"ft": _backend_ft, "local": _backend_local, "auto": _backend_auto}
 
 
 def score_smiles(smiles_list, backend: str = "local", use_cache: bool = True,
-                 model_version: str = "ft821", **kw) -> list:
+                 model_version: str | None = None, **kw) -> list:
     """统一入口。返回 list[dict]，失败项在 `error` 里说明原因，绝不静默丢行。"""
     import score_cache
 
     fn = BACKENDS.get(backend)
     if fn is None:
         raise ValueError(f"未知 backend {backend!r}，可选 {sorted(BACKENDS)}")
+    if model_version is None:
+        model_version = _model_tag() if backend in ("local", "auto") else "ft821"
     smis = list(dict.fromkeys(s.strip() for s in smiles_list if s and s.strip()))
     if not smis:
         return []

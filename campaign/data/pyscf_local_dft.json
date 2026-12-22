@@ -1,7 +1,7 @@
 {
   "basis": "B3LYP/def2-SVP",
-  "updated": "2026-12-16 16:25:09",
-  "count": 12,
+  "updated": "2026-12-19 17:12:49",
+  "count": 14,
   "entries": {
     "Cc1ccc2c(c1)[nH]c1ccccc12": {
       "smiles": "Cc1ccc2c(c1)[nH]c1ccccc12",
@@ -110,6 +110,24 @@
       "dft_gap_eV": 4.3668,
       "dft_dipole_D": 3.3,
       "updated": "2026-12-16 16:25:09"
+    },
+    "O=P(O)(O)CCCCn1c2ccccc2c2c3oc4cc(Cl)ccc4c3ccc21": {
+      "smiles": "O=P(O)(O)CCCCn1c2ccccc2c2c3oc4cc(Cl)ccc4c3ccc21",
+      "method": "RI-B3LYP/def2-SVP (fast)",
+      "dft_homo_eV": -5.4309,
+      "dft_lumo_eV": -1.0955,
+      "dft_gap_eV": 4.3354,
+      "dft_dipole_D": 4.19,
+      "updated": "2026-12-16 19:00:23"
+    },
+    "O=P(O)(O)CCCCn1c2ccccc2c2c3oc4cc(F)ccc4c3ccc21": {
+      "smiles": "O=P(O)(O)CCCCn1c2ccccc2c2c3oc4cc(F)ccc4c3ccc21",
+      "method": "RI-B3LYP/def2-SVP (fast)",
+      "dft_homo_eV": -5.4088,
+      "dft_lumo_eV": -1.0285,
+      "dft_gap_eV": 4.3804,
+      "dft_dipole_D": 4.041,
+      "updated": "2026-12-19 17:12:49"
     }
   }
 }

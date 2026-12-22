@@ -18,6 +18,7 @@ Voc, Jsc, FF, PCE via our pure-Python 1D steady-state Scharfetter-Gummel Poisson
 from __future__ import annotations
 
 import math
+import os
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -92,31 +93,67 @@ def _build_interface_state(
     R_s_ext_override: Optional[float] = None,
 ) -> Dict[str, float | str | bool]:
     sub = SUBSTRATE_PRESETS[substrate]
+    vbm_abs = abs(pvsk_vbm_eV)
     pvsk_cbm_eV = pvsk_vbm_eV + eg_eV
+    dip_mode = os.environ.get("SAMS_HEADGROUP_DIPOLE", "mdp").strip().lower()
+    use_dehard = (dip_mode != "xtb")
 
-    A_eff = max(28.0, float(hg["area_mol_A2"]) / 0.75)
+    area_full = float(hg.get("area_mol_v39_A2") or hg["area_mol_A2"]) if use_dehard else float(hg["area_mol_A2"])
+    area_core = float(hg.get("area_core_A2") or min(area_full, 44.0))
+    d_bridge = float(hg.get("d_bridge_3d_A") or hg["d_bridge_A"]) if use_dehard else float(hg["d_bridge_A"])
+    d_head = float(hg.get("d_head_v39_A") or hg.get("d_head_A") or 5.0) if use_dehard else float(hg.get("d_head_A") or 5.0)
+    is_conj = bool(hg["is_conj_bridge"])
+    n_anc = int(hg.get("n_anchors") or 1)
+    anc = str(hg.get("anchor_type") or "other")
+
+    if use_dehard:
+        # v3.9 de-hardcoded monolayer geometry: core-anchored interdigitated packing + topology-aware tilt
+        a_pack = area_core + 0.35 * max(0.0, area_full - area_core)
+        A_eff = max(32.0, a_pack / 0.82)
+        if n_anc >= 2:
+            theta_deg = 14.0
+        elif is_conj:
+            theta_deg = 18.0
+        else:
+            theta_deg = min(34.0, 24.0 + 1.5 * d_bridge)
+        mu_par_use = float(
+            hg["mu_head_par_mdp_v39_D"]
+            if hg.get("mu_head_par_mdp_v39_D") is not None
+            else (hg["mu_head_par_mdp_D"] if hg.get("mu_head_par_mdp_D") is not None else hg["mu_head_par_D"])
+        )
+    else:
+        A_eff = max(28.0, area_full / 0.75)
+        theta_deg = 30.0
+        mu_par_use = float(hg["mu_head_par_xtb_D"] if hg.get("mu_head_par_xtb_D") is not None else hg["mu_head_par_D"])
+
+    cos_t = math.cos(math.radians(theta_deg))
     N_A2 = 1.0 / A_eff
     eps_eff = 2.20 + TOPPING_K_HEX * float(hg["alpha_mr_A3"]) * (N_A2 ** 1.5)
-    mu_perp_D = float(hg["mu_head_par_D"]) * math.cos(math.radians(30.0))
+    mu_perp_D = mu_par_use * cos_t
     dPhi_mol = -HELMHOLTZ_CONST * mu_perp_D / (A_eff * eps_eff)
 
-    anc = str(hg.get("anchor_type") or "other")
     dPhi_bd = 0.35 if anc == "phosphonic_acid" else (0.18 if anc == "carboxylic_acid" else 0.10)
     phi_eff = sub["phi_sub"] + dPhi_bd + dPhi_mol
 
-    homo_solid = homo_g - 0.12 - 0.25 * (dPhi_mol - 0.50)
-    lumo_solid = lumo_g - 0.30 - 0.25 * (dPhi_mol - 0.50)
+    if use_dehard and hg.get("mu_top_par_xtb_D") is not None:
+        # v3.9 Born solvation polarization + top-half intramolecular dipole partition (no magic 0.50 eV offset!)
+        born_f = (1.0 - 1.0 / max(eps_eff, 1.5)) / (2.0 / 3.0)
+        dPhi_top = -HELMHOLTZ_CONST * (float(hg["mu_top_par_xtb_D"]) * cos_t) / (A_eff * eps_eff)
+        gamma_top = 0.35
+        homo_solid = homo_g - 0.12 * born_f - gamma_top * dPhi_top
+        lumo_solid = lumo_g - 0.30 * born_f - gamma_top * dPhi_top
+    else:
+        # Legacy v3.7 xTB mode (SAMS_HEADGROUP_DIPOLE=xtb)
+        homo_solid = homo_g - 0.12 - 0.25 * (dPhi_mol - 0.50)
+        lumo_solid = lumo_g - 0.30 - 0.25 * (dPhi_mol - 0.50)
 
     dE_loss = max(0.0, homo_solid - pvsk_vbm_eV)
     phi_b = max(0.0, pvsk_vbm_eV - homo_solid)
-    phi_p = max(0.0, abs(pvsk_vbm_eV) - phi_eff)
+    phi_p = max(0.0, vbm_abs - phi_eff)
     v_bi = phi_eff - phi_cath_eV
     dE_C = max(0.15, lumo_solid - pvsk_cbm_eV)
 
-    d_bridge = float(hg["d_bridge_A"])
-    is_conj = bool(hg["is_conj_bridge"])
-    d_head = float(hg.get("d_head_A") or 5.0)
-    d_sam_nm = (d_bridge + d_head) * math.cos(math.radians(30.0)) * 0.1
+    d_sam_nm = (d_bridge + d_head) * cos_t * 0.1
     d_sam_cm = d_sam_nm * 1.0e-7
 
     # Sandberg (APL Energy 2025) dielectric voltage-division ratio
@@ -125,21 +162,25 @@ def _build_interface_state(
     n_int = 1.0 / max(1.0 - f_htl, 0.5)
     vbi_delta = f_htl * (max(v_bi, 0.0) - 0.95)
 
+    # Multi-anchor parallel coupling & pinhole reduction (active in v3.9 de-hardcoded mode)
+    anc_cond_mult = 2.0 if (use_dehard and n_anc >= 2) else 1.0
+    anc_pin_red = 0.65 if (use_dehard and n_anc >= 2) else 1.0
+
     # Two-channel 1 nm monolayer hole extraction (1A conductance + 1B surface velocity)
     beta_h = 0.25 if is_conj else 0.68
-    G_res = 120.0 * math.exp(-min(phi_b / VT, 60.0)) * math.exp(-beta_h * d_bridge)
+    G_res = 120.0 * anc_cond_mult * math.exp(-min(phi_b / VT, 60.0)) * math.exp(-beta_h * d_bridge)
     d_tun_1a = (0.30 * d_bridge + 2.0) if is_conj else (0.60 * d_bridge + 2.2)
-    G_dir = sub["G_dir0"] * math.exp(-WKB_ALPHA * d_tun_1a * math.sqrt(0.80 + phi_b))
+    G_dir = sub["G_dir0"] * anc_cond_mult * math.exp(-WKB_ALPHA * d_tun_1a * math.sqrt(0.80 + phi_b))
     R_contact = 1.0 / max(G_res + G_dir, 1e-6)
 
-    S_res = 2.0e5 * math.exp(-min(phi_b / VT, 60.0)) * math.exp(-beta_h * d_bridge)
+    S_res = 2.0e5 * anc_cond_mult * math.exp(-min(phi_b / VT, 60.0)) * math.exp(-beta_h * d_bridge)
     d_tun_1b = (0.30 * d_bridge + 2.0) if is_conj else (0.70 * d_bridge + 2.2)
-    S_dir = S_DIR0_PDD * math.exp(-WKB_ALPHA * d_tun_1b * math.sqrt(0.80 + phi_b))
+    S_dir = S_DIR0_PDD * anc_cond_mult * math.exp(-WKB_ALPHA * d_tun_1b * math.sqrt(0.80 + phi_b))
     S_p_ext = max(0.05, S_res + S_dir)
 
     # Upgrade-1 electron back-tunneling + anchor/spacer conformational pinhole shunt
     s_pin = sub["s_pin"] if s_pin_override is None else float(s_pin_override)
-    pin_scale = sub["pinhole_scale"]
+    pin_scale = sub["pinhole_scale"] * anc_pin_red
     alpha_e = 0.45 if is_conj else 0.606
     ebt_trans = math.exp(-alpha_e * d_bridge * math.sqrt(dE_C))
     lumo_pen = math.exp(max(0.0, 1.80 - dE_C) / 0.20)
@@ -152,9 +193,12 @@ def _build_interface_state(
     anc_mult = 1.0 if anc == "phosphonic_acid" else (2.5 if anc == "carboxylic_acid" else 3.5)
     S_n_int = sub["sn_base"] * anc_mult * (1.0 + 4.0 * pin_scale * ebt_trans * lumo_pen) * math.exp(min(s_pin * dE_loss / VT, 20.0))
 
-    # Non-degenerate Boltzmann contact WF cap (abs(VBM) - 0.12 eV prevents unphysical p(0)=N_v degeneracy)
-    phi_pvk_eff = 5.45 + sub["wf_slope"] * (phi_eff - 5.20)
-    phi_pvk_eff = max(4.85, min(abs(pvsk_vbm_eV) - 0.12, phi_pvk_eff))
+    # VBM-covariant non-degenerate Boltzmann contact WF pinning & clamp
+    # (exact match to legacy 5.45/5.20/4.85 at VBM=-5.65 eV; eliminates 100% saturation at VBM=-5.45 eV)
+    phi_pin = vbm_abs - 0.20
+    phi_ref = vbm_abs - 0.45
+    phi_pvk_eff = phi_pin + sub["wf_slope"] * (phi_eff - phi_ref)
+    phi_pvk_eff = max(vbm_abs - 0.80, min(vbm_abs - 0.12, phi_pvk_eff))
 
     R_s_ext = sub["R_s_ext"] if R_s_ext_override is None else float(R_s_ext_override)
 
@@ -163,7 +207,7 @@ def _build_interface_state(
         "LUMO_gas_eV": round(lumo_g, 4),
         "HOMO_solid_eV": round(homo_solid, 4),
         "LUMO_solid_eV": round(lumo_solid, 4),
-        "mu_head_par_D": round(float(hg["mu_head_par_D"]), 3),
+        "mu_head_par_D": round(mu_par_use, 3),
         "dPhi_mol_eV": round(dPhi_mol, 3),
         "Phi_eff_eV": round(phi_eff, 3),
         "Phi_pvk_eff_eV": round(phi_pvk_eff, 3),
@@ -268,9 +312,34 @@ def _diagnostic_badges(hg: Dict) -> Dict:
     esp = hg.get("esp_min_top")
     dg_h2o = hg.get("dg_h2o_per_ha")
     dg_dmso = hg.get("dg_dmso_per_ha")
+    n_rot = hg.get("n_rot_head")
+    max_chain = hg.get("max_top_chain_ha")
+    max_sub = hg.get("max_top_sub_ha")
+
+    is_floppy = (
+        (max_chain is not None and int(max_chain) >= 5)
+        or (max_sub is not None and int(max_sub) >= 5)
+        or (n_rot is not None and int(n_rot) > 4)
+    )
+    if max_chain is None and n_rot is None:
+        flex_badge = {"level": "unknown", "label": "未知"}
+    elif is_floppy:
+        flex_badge = {
+            "level": "warn",
+            "label": f"柔性长尾(链{max_chain}原子/可旋{n_rot}键) · 面积与偶极可能虚高",
+        }
+    elif (max_chain is not None and int(max_chain) == 4) or (n_rot is not None and int(n_rot) >= 3):
+        flex_badge = {
+            "level": "mid",
+            "label": f"含短柔性链(链{max_chain}原子/可旋{n_rot}键)",
+        }
+    else:
+        flex_badge = {"level": "good", "label": "刚性头基 · 构象稳定"}
 
     if area is None:
         area_badge = {"level": "unknown", "label": "未知"}
+    elif area >= 62.0 and is_floppy:
+        area_badge = {"level": "warn", "label": "柔性长尾假大面积 · 需刚性核"}
     elif area >= 62.0:
         area_badge = {"level": "good", "label": "扭转大位阻 · 抗团聚"}
     elif area >= 46.0:
@@ -304,6 +373,10 @@ def _diagnostic_badges(hg: Dict) -> Dict:
         "dg_h2o_per_ha": round(float(dg_h2o), 3) if dg_h2o is not None else None,
         "dg_dmso_per_ha": round(float(dg_dmso), 3) if dg_dmso is not None else None,
         "wetting_badge": wet_badge,
+        "n_rot_head": int(n_rot) if n_rot is not None else None,
+        "max_top_chain_ha": int(max_chain) if max_chain is not None else None,
+        "max_top_sub_ha": int(max_sub) if max_sub is not None else None,
+        "flex_badge": flex_badge,
         "headgroup_source": hg.get("headgroup_source", "xtb_gfn2_rigid"),
     }
 
@@ -319,7 +392,18 @@ def _build_warnings(iface: Dict, diag: Dict, substrate: str) -> List[str]:
             warns.append(f"HOMO 浅于 VBM {iface['dE_loss_eV']:.2f} eV，裸 {substrate} 存在明显界面复合 Voc 损失")
     if float(iface["dE_C_eV"]) < 1.80:
         warns.append(f"电子阻挡势垒 ΔE_C={iface['dE_C_eV']:.2f} eV 偏低，注意电子反隧穿复合")
-    if substrate == "ITO/NiOx" and (diag["area_mol_A2"] or 0) >= 62.0 and (diag["esp_min_top_kcal"] or 0) <= -6.5:
+    flex_lvl = (diag.get("flex_badge") or {}).get("level")
+    if flex_lvl == "warn":
+        warns.append(
+            f"头基含长柔性无环尾链（最长 {diag.get('max_top_chain_ha')} 重原子 / 头基可旋 {diag.get('n_rot_head')} 键）："
+            "单构象真空 Area_mol 与偶极可能虚高，且存在顶面绝缘垫高、吸湿溶胀与离子迟滞风险，建议改用刚性扭转芳环/杂环"
+        )
+    if (
+        substrate == "ITO/NiOx"
+        and (diag["area_mol_A2"] or 0) >= 62.0
+        and (diag["esp_min_top_kcal"] or 0) <= -6.5
+        and flex_lvl != "warn"
+    ):
         warns.append("大位阻抗团聚 + 顶面强钝化特征：在 NiOx 上实测 Voc/FF 常额外高出纯能级基线 +10~15 mV")
     return warns
 
@@ -407,8 +491,16 @@ def predict_device(
         return {"error": "INVALID_SMILES", "smiles": smiles}
 
     sub_name = normalize_substrate(substrate)
-    lumo_val = float(lumo_eV) if lumo_eV is not None else (float(homo_eV) + 4.25)
-    lumo_estimated = lumo_eV is None
+    if lumo_eV is not None:
+        lumo_val = float(lumo_eV)
+        lumo_estimated = False
+    else:
+        from rdkit import Chem as _Chem
+        _m = _Chem.MolFromSmiles(cs)
+        _n_arom = sum(1 for a in _m.GetAtoms() if a.GetIsAromatic()) if _m is not None else 12
+        _gap_est = max(2.80, min(4.70, 4.85 - 0.055 * _n_arom))
+        lumo_val = float(homo_eV) + _gap_est
+        lumo_estimated = True
 
     hg = compute_headgroup_descriptors(cs, dft_dipole_D=dft_dipole_D, cache_path=cache_path)
     if hg is None:
@@ -441,7 +533,7 @@ def predict_device(
     diag = _diagnostic_badges(hg)
     warns = _build_warnings(iface, diag, sub_name)
     if lumo_estimated:
-        warns.append("LUMO 未提供，已按 HOMO+4.25 eV 估算（建议跑 run_fast_dft 获取真 LUMO）")
+        warns.append(f"LUMO 未提供，已按共轭芳环规模估算带隙 {lumo_val - float(homo_eV):.2f} eV（建议跑 run_fast_dft 获取真 LUMO）")
 
     return {
         "smiles": cs,
@@ -493,7 +585,13 @@ def calibrate_single_lab(
         hg = compute_headgroup_descriptors(r["smiles"], dft_dipole_D=r.get("dft_dipole_D"), cache_path=cache_path)
         if hg is None or r.get("homo_eV") is None or r.get("Voc_V") is None or r.get("FF_pct") is None:
             continue
-        lumo_v = float(r["lumo_eV"]) if r.get("lumo_eV") is not None else (float(r["homo_eV"]) + 4.25)
+        if r.get("lumo_eV") is not None:
+            lumo_v = float(r["lumo_eV"])
+        else:
+            from rdkit import Chem as _Chem
+            _m = _Chem.MolFromSmiles(r["smiles"])
+            _n_arom = sum(1 for a in _m.GetAtoms() if a.GetIsAromatic()) if _m is not None else 12
+            lumo_v = float(r["homo_eV"]) + max(2.80, min(4.70, 4.85 - 0.055 * _n_arom))
         prepared.append({**r, "hg": hg, "lumo_val": lumo_v})
 
     if len(prepared) < 3:
@@ -631,9 +729,9 @@ def run_physics_self_tests() -> Dict:
     meo = predict_device("COc1ccc2c(c1)c1cc(OC)ccc1n2CCP(=O)(O)O", homo_eV=-5.086, lumo_eV=-0.968, substrate="ITO", solver="pdd")
     me4 = predict_device("Cc1ccc2c(c1)c1cc(C)ccc1n2CCCCP(=O)(O)O", homo_eV=-5.449, lumo_eV=-0.930, substrate="ITO", solver="pdd")
     br4 = predict_device("O=P(O)(O)CCCCn1c2ccc(Br)cc2c2cc(Br)ccc21", homo_eV=-5.591, lumo_eV=-1.207, substrate="ITO", solver="pdd")
-    br4_niox = predict_device("O=P(O)(O)CCCCn1c2ccc(Br)cc2c2cc(Br)ccc21", homo_eV=-5.591, lumo_eV=-1.207, eg_eV=1.53, pvsk_vbm_eV=-5.63, substrate="ITO/NiOx", solver="pdd")
-    me4_niox = predict_device("Cc1ccc2c(c1)c1cc(C)ccc1n2CCCCP(=O)(O)O", homo_eV=-5.449, lumo_eV=-0.930, eg_eV=1.53, pvsk_vbm_eV=-5.63, substrate="ITO/NiOx", solver="pdd")
-    meo_niox = predict_device("COc1ccc2c(c1)c1cc(OC)ccc1n2CCP(=O)(O)O", homo_eV=-5.086, lumo_eV=-0.968, eg_eV=1.53, pvsk_vbm_eV=-5.63, substrate="ITO/NiOx", solver="pdd")
+    br4_niox = predict_device("O=P(O)(O)CCCCn1c2ccc(Br)cc2c2cc(Br)ccc21", homo_eV=-5.591, lumo_eV=-1.207, eg_eV=1.53, pvsk_vbm_eV=-5.63, substrate="ITO/NiOx", phi_cath_eV=4.24, solver="pdd")
+    me4_niox = predict_device("Cc1ccc2c(c1)c1cc(C)ccc1n2CCCCP(=O)(O)O", homo_eV=-5.449, lumo_eV=-0.930, eg_eV=1.53, pvsk_vbm_eV=-5.63, substrate="ITO/NiOx", phi_cath_eV=4.24, solver="pdd")
+    meo_niox = predict_device("COc1ccc2c(c1)c1cc(OC)ccc1n2CCP(=O)(O)O", homo_eV=-5.086, lumo_eV=-0.968, eg_eV=1.53, pvsk_vbm_eV=-5.63, substrate="ITO/NiOx", phi_cath_eV=4.24, solver="pdd")
     c2_pa = predict_device("O=P(O)(O)CCn1c2ccccc2c2ccccc21", homo_eV=-5.673, lumo_eV=-0.966, substrate="ITO", solver="pdd")
     c2_ca = predict_device("O=C(O)CCn1c2ccccc2c2ccccc21", homo_eV=-5.673, lumo_eV=-0.966, substrate="ITO", solver="pdd")
 

@@ -242,5 +242,5 @@
       "source": "B3LYP/def2-SVP"
     }
   ],
-  "calibration_note": "10 cores computed with Gaussian 16, 9 cores computed with PySCF b3lypg/def2-SVP (carbazole identical-geometry check: 0.0002 eV / 0.001 D)"
+  "calibration_note": "10 原核由 Gaussian 16 计算，9 新增核由 szhpc PySCF b3lypg/def2-SVP 计算（carbazole 同几何对照误差 0.0002 eV / 0.001 D）"
 }

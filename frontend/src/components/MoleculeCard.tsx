@@ -212,7 +212,11 @@ export const MoleculeCard: React.FC<Props> = ({
               {item.gap_eV != null && Number.isFinite(item.gap_eV) ? ` · Gap ${item.gap_eV.toFixed(2)} eV` : ''}
             </span>
             <span className="text-[10px] text-[#0F766E]/80">
-              {item.from_cache ? '真值缓存' : item.wall_s != null ? `PySCF ${item.wall_s}s` : 'PySCF'}
+              {item.wall_s != null && item.wall_s > 0
+                ? `PySCF ${item.wall_s}s`
+                : item.from_cache || item.metric_source === 'dft_B3LYP_def2SVP'
+                  ? 'DFT 真值'
+                  : 'PySCF'}
             </span>
           </div>
         )}

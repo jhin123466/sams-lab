@@ -231,15 +231,15 @@ FF \approx FF_0\left(1 - \frac{R_s J_{\mathrm{sc}}}{V_{\mathrm{oc}}}\right)
 
 ### 1. 分子 → 界面
 
-对任意 SAM 分子，先切掉全部膦酸/羧酸锚定尾链并以甲基封端得刚性头基（GFN2-xTB 玻尔兹曼加权取投影偶极 $\mu_{\mathrm{head},\parallel}$ 与空间投影面积 $A_{\mathrm{mol}}$，有效单分子占地 $A_{\mathrm{eff}}=\max(28,\,A_{\mathrm{mol}}/0.75)\ \text{\AA}^2$，面密度 $N=1/A_{\mathrm{eff}}$）：
+对任意 SAM 分子，先切掉全部膦酸/羧酸锚定尾链并以甲基封端得刚性头基（**v3.9 去硬编码生产默认**：按可旋键动态多构象 `min(6, 2*n_rot+2)` + 主母核质心轴 `n_hat` + 3D 锚桥距 `d_bridge_3d_A` + **`MACE-MDP s2` 矢量头偶极**；保留 `SAMS_HEADGROUP_DIPOLE=xtb` 一键回退至 v3.7 体制）。采用嵌插占位 $A_{\mathrm{pack}}=A_{\mathrm{core}}+0.35(A_{\mathrm{mol}}-A_{\mathrm{core}})$、$A_{\mathrm{eff}}=\max(32,\,A_{\mathrm{pack}}/0.82)\ \text{\AA}^2$ 与拓扑倾角 $\theta$（双锚 `14°` / 共轭桥 `18°` / 烷基 `min(34°, 24°+1.5·d_bridge)`），面密度 $N=1/A_{\mathrm{eff}}$：
 
 \[
 \begin{aligned}
 \varepsilon_{\mathrm{eff}} &= 2.20 + 8.893\,\alpha_{\mathrm{MR}}\,N^{3/2} \quad (\text{六方 Topping 去极化}) \\
 \Delta\Phi_{\mathrm{mol}} &= -\frac{37.67303\,\mu_{\mathrm{head},\parallel}\cos 30^\circ}{A_{\mathrm{eff}}\,\varepsilon_{\mathrm{eff}}}, \qquad
 \Phi_{\mathrm{eff}} = \Phi_{\mathrm{sub}} + \Delta\Phi_{\mathrm{bd}} + \Delta\Phi_{\mathrm{mol}} \\
-E_{\mathrm{HOMO,solid}} &= E_{\mathrm{HOMO,gas}} - 0.12 - 0.25(\Delta\Phi_{\mathrm{mol}} - 0.50) \\
-E_{\mathrm{LUMO,solid}} &= E_{\mathrm{LUMO,gas}} - 0.30 - 0.25(\Delta\Phi_{\mathrm{mol}} - 0.50) \\
+E_{\mathrm{HOMO,solid}} &= E_{\mathrm{HOMO,gas}} - 0.12\,f_{\mathrm{Born}} - 0.35\,\Delta\Phi_{\mathrm{top}} \quad (\text{去 }0.50\text{ eV 魔法偏置}) \\
+E_{\mathrm{LUMO,solid}} &= E_{\mathrm{LUMO,gas}} - 0.30\,f_{\mathrm{Born}} - 0.35\,\Delta\Phi_{\mathrm{top}} \\
 \Delta E_{\mathrm{loss}} &= \max\!\left(0,\,E_{\mathrm{HOMO,solid}} - E_{\mathrm{VBM}}\right), \quad
 \Phi_b = \max\!\left(0,\,E_{\mathrm{VBM}} - E_{\mathrm{HOMO,solid}}\right), \quad
 \Delta E_C = \max\!\left(0.15,\,E_{\mathrm{LUMO,solid}} - E_{\mathrm{CBM}}\right)

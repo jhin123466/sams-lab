@@ -117,8 +117,20 @@ def run(rounds: int = 2, start: str = "goal_start.json", limit: int = 600,
         b = B.new(goal, constraints={"learn_source": "", "seeds": [],
                                      "filter": {"anchor_chain_pure": True}},
                   budget={"iterations_left": rounds, "iterations_total": rounds}, cid=cid)
-        b["model_version"] = goal.get("model_version") or (
-            f"scorer-{scorer}-ft821" if scorer in ("ft", "local", "auto") else f"scorer-{scorer}")
+        if not goal.get("model_version"):
+            if scorer in ("local", "auto"):
+                try:
+                    import scorer as _SC
+                    tag = _SC._model_tag()
+                except Exception:                     # noqa: BLE001
+                    tag = "ft821"
+                b["model_version"] = f"scorer-{scorer}-{tag}"
+            elif scorer == "ft":
+                b["model_version"] = "scorer-ft-ft821"
+            else:
+                b["model_version"] = f"scorer-{scorer}"
+        else:
+            b["model_version"] = goal.get("model_version")
         start_round = 1
         ledger = []
         cores = list(extra_cores or [])

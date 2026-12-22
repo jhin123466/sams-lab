@@ -19,6 +19,7 @@ LEDGER = HERE / "data" / "dft_ledger.csv"
 LOCK = LEDGER.with_suffix(".csv.lock")
 
 FIELDS = ["smiles", "core", "chain", "subs", "site", "ft_homo_eV", "dft_homo_eV",
+          "dft_lumo_eV", "dft_gap_eV",
           "delta_eV", "dft_dipole_D", "basis", "geometry", "campaign", "round",
           "added"]
 
@@ -75,10 +76,22 @@ def append(rows: list, campaign: str = "", round_id: str = "",
                 continue
             seen.add(key)
             dip_val = r.get("dipole") if r.get("dipole") not in (None, "") else r.get("dft_dipole_D", "")
+            lumo_val = r.get("lumo")
+            if lumo_val in (None, ""):
+                lumo_val = r.get("dft_lumo_eV") if r.get("dft_lumo_eV") not in (None, "") else r.get("LUMO_eV", "")
+            gap_val = r.get("gap")
+            if gap_val in (None, ""):
+                gap_val = r.get("dft_gap_eV") if r.get("dft_gap_eV") not in (None, "") else r.get("gap_eV", "")
+            if gap_val in (None, "") and lumo_val not in (None, ""):
+                try:
+                    gap_val = round(float(lumo_val) - float(r["dft"]), 4)
+                except (TypeError, ValueError):
+                    gap_val = ""
             new.append({"smiles": r["smiles"], "core": r.get("core", ""),
                         "chain": r.get("chain", ""), "subs": r.get("subs", ""),
                         "site": r.get("site", ""),
                         "ft_homo_eV": r.get("ft"), "dft_homo_eV": r.get("dft"),
+                        "dft_lumo_eV": lumo_val, "dft_gap_eV": gap_val,
                         "delta_eV": r.get("delta"), "dft_dipole_D": dip_val,
                         "basis": basis, "geometry": geometry,
                         "campaign": campaign, "round": round_id,

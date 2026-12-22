@@ -121,6 +121,10 @@ def merged_db(csv_path: Path = REF_CSV, cache_path: Path = SELF_SCORED_CACHE) ->
         dft = DT.lookup(x["smiles"])
         if dft is not None:
             rec["HOMO_eV"] = dft["HOMO_eV"]
+            if dft.get("LUMO_eV") is not None:
+                lumo_v = round(float(dft["LUMO_eV"]), 4)
+                rec["LUMO_eV"] = lumo_v
+                rec["gap_eV"] = round(lumo_v - float(dft["HOMO_eV"]), 4)
             if dft.get("dipole_D") is not None:
                 rec["dipole_xtb_D"] = dft["dipole_D"]
                 rec["dipole_D"] = dft["dipole_D"]

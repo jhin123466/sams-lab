@@ -79,6 +79,12 @@ def format_physical_item(row: dict, goal: dict, *, rank: int, core: str,
         dip = row.get("dipole_xtb_D")
     dip_val = _safe_round(dip, 2)
     homo_val = _safe_round(row.get("HOMO_eV"), 3)
+    lumo_raw = row.get("LUMO_eV") if row.get("LUMO_eV") not in (None, "") else row.get("dft_lumo_eV")
+    lumo_val = _safe_round(lumo_raw, 3)
+    gap_raw = row.get("gap_eV") if row.get("gap_eV") not in (None, "") else row.get("dft_gap_eV")
+    gap_val = _safe_round(gap_raw, 3)
+    if gap_val is None and lumo_val is not None and homo_val is not None:
+        gap_val = round(lumo_val - homo_val, 3)
     sa_val = _safe_round(row.get("SA"), 2)
     lp_val = _safe_round(row.get("logP"), 2)
     sim_val = _safe_round(row.get("sim_max"), 3)
@@ -101,6 +107,10 @@ def format_physical_item(row: dict, goal: dict, *, rank: int, core: str,
         "smiles": row.get("smiles") or "",
         "image_url": image_url,
     }
+    if lumo_val is not None:
+        item["LUMO_eV"] = lumo_val
+        if gap_val is not None:
+            item["gap_eV"] = gap_val
     if extra:
         item.update(extra)
     return item

@@ -711,6 +711,8 @@ def _compact_for_llm(name: str, data: dict) -> str:
                 "pce_best": m.get("pce_best"),
                 "above_sq": bool(m.get("above_sq_limit")),
                 "HOMO_eV": m.get("HOMO_eV"),
+                "LUMO_eV": m.get("LUMO_eV"),
+                "gap_eV": m.get("gap_eV"),
                 "dipole_D": m.get("dipole_D"),
                 "SA": m.get("SA"),
                 "logP": m.get("logP"),

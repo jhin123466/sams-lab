@@ -3,7 +3,7 @@
 核心契约：
   - 三条设计路线（quick_design / explore_sams / stepwise_design）统一接收 DesignBrief；
   - 单一计算口径：perovskite_vbm 非对称紧对齐 [VBM+0.01, VBM+0.10] eV + GFN2-xTB 标量 MACE ft821 偶极（ADR-0009）+ logP 双边窗口；
-  - 严格真 DFT 优先边界（944 唯一分子：269 文献库全覆写 + 821 DFT 库 + 19 裸核 + 本机 PySCF 验真回流）；
+  - 严格真 DFT 优先边界（972 唯一分子：269 文献库全覆写 + 821 DFT 库 + 19 裸核 + 20 历史回收 G16 + 本机 PySCF 验真回流，全量含 LUMO）；
   - 物理指标视图：隐藏黑盒 fitness 小数、weakest、pool_size、cid 及杂口径原文献 HOMO/LUMO；单结 SQ 极限（33.7%）显式标注；
   - 步进协同设计维护持久化 DesignSession（跨轮去重 + 钦点 Shortlist + 独立 unpin/reject）与三档取代模式；
   - 合成审查采用轻量图拓扑 + 结构化断键摘要 + 大模型逆合成推断（ADR-0010）；新增 GFN2-xTB 3D 构象接口。
@@ -498,6 +498,8 @@ def quick_design(req: QuickDesignReq):
         r = {
             "smiles": x["smiles"],
             "HOMO_eV": x.get("HOMO_eV"),
+            "LUMO_eV": x.get("LUMO_eV"),
+            "gap_eV": x.get("gap_eV"),
             "dipole_xtb_D": x.get("dipole_xtb_D"),
             "axial_cos": x.get("axial_cos"),
             "SA": x.get("SA"),
@@ -590,6 +592,17 @@ def quick_design(req: QuickDesignReq):
                                 continue
                             if not (math.isfinite(homo) and math.isfinite(dip)):
                                 continue
+                            lumo_v = None
+                            gap_v = None
+                            try:
+                                raw_lumo = r.get("dft_lumo_eV")
+                                if raw_lumo not in (None, ""):
+                                    lv = float(raw_lumo)
+                                    if math.isfinite(lv):
+                                        lumo_v = lv
+                                        gap_v = round(lv - homo, 4)
+                            except ValueError:
+                                pass
                             mol = Chem.MolFromSmiles(smi)
                             cname, _ = _jf.identify_core(mol) if mol else (None, None)
                             sv, _ = sa(smi)
@@ -598,6 +611,8 @@ def quick_design(req: QuickDesignReq):
                             cache_rows.append({
                                 "smiles": smi,
                                 "HOMO_eV": homo,
+                                "LUMO_eV": lumo_v,
+                                "gap_eV": gap_v,
                                 "dipole_xtb_D": dip,
                                 "metric_source": "dft_B3LYP_def2SVP",
                                 "dft_source": "821_dft_B3LYP_def2SVP",
@@ -990,16 +1005,30 @@ def export_shortlist(req: ExportShortlistReq):
     for idx, it in enumerate(items, 1):
         smi = it["smiles"].strip()
         mol, _ = xtb_cache.geom(smi, seed=42)
+        is_xtb_geom = mol is not None
         if mol is None:
             mol = Chem.MolFromSmiles(smi)
         if mol is None:
             continue
         title = it.get("name") or f"SAM_{idx}_{it.get('core') or B.core_of(smi)}"
         mol.SetProp("_Name", str(title))
-        for k in ("core", "site", "subs", "HOMO_eV", "dipole_D", "logP", "SA", "nearest_known", "smiles"):
+        for k in ("core", "site", "subs", "HOMO_eV", "dipole_D", "dipole_vec_D", "logP", "SA", "nearest_known", "smiles"):
             v = it.get(k)
             if v not in (None, ""):
                 mol.SetProp(k, str(v))
+        if is_xtb_geom and not mol.HasProp("dipole_vec_D"):
+            try:
+                dip_dir = str(HERE.parent / "skills" / "dipole")
+                if dip_dir not in sys.path:
+                    sys.path.insert(0, dip_dir)
+                import dipole as _DIP
+                dv, _ = _DIP.dipole_vector(smi, geom=mol)
+                if dv and dv.get("vec_D") is not None:
+                    mol.SetProp("dipole_vec_D", ",".join(f"{x:.4f}" for x in dv["vec_D"]))
+                    if not mol.HasProp("dipole_D"):
+                        mol.SetProp("dipole_D", f"{dv['dipole_D']:.4f}")
+            except Exception:                             # noqa: BLE001
+                pass
         writer.write(mol)
         written += 1
     writer.close()
@@ -1091,7 +1120,7 @@ def mol_3d(req: Mol3DReq):
     w = Chem.SDWriter(buf)
     w.write(mol3d)
     w.close()
-    return {
+    out_3d = {
         "smiles": smi,
         "title": title,
         "sdf": buf.getvalue(),
@@ -1099,6 +1128,21 @@ def mol_3d(req: Mol3DReq):
         "geom_source": geom_source,
         "cached": bool(was_cached and geom_source == "GFN2-xTB"),
     }
+    if geom_source == "GFN2-xTB":
+        try:
+            dip_dir = str(HERE.parent / "skills" / "dipole")
+            if dip_dir not in sys.path:
+                sys.path.insert(0, dip_dir)
+            import dipole as _DIP
+            dv, _ = _DIP.dipole_vector(smi, geom=mol3d)
+            if dv is not None:
+                out_3d["dipole_D"] = dv["dipole_D"]
+                if dv.get("vec_D") is not None:
+                    out_3d["dipole_vec_D"] = dv["vec_D"]
+                out_3d["dipole_model"] = dv.get("model_tag")
+        except Exception:                                 # noqa: BLE001
+            pass
+    return out_3d
 
 
 @app.post("/tools/score_smiles", summary="实时评估自定义 SMILES 的统一物理指标")
@@ -1223,6 +1267,8 @@ def _run_fast_dft_impl(req: FastDFTReq, on_progress=None):
                                 "smiles": smi,
                                 "core": core,
                                 "dft": homo_v,
+                                "dft_lumo_eV": lumo_v,
+                                "dft_gap_eV": gap_v,
                                 "ft": float(pred_h),
                                 "delta": round(float(homo_v) - float(pred_h), 4),
                                 "dipole": dip_v,
@@ -1244,6 +1290,8 @@ def _run_fast_dft_impl(req: FastDFTReq, on_progress=None):
             "site": ann.get("site") or "-",
             "subs_named": ",".join(ann.get("subs") or []) or "-",
             "HOMO_eV": homo_v,
+            "LUMO_eV": lumo_v,
+            "gap_eV": gap_v,
             "dipole_xtb_D": dip_v,
             "dipole_D": dip_v,
             "SA": round(float(sv), 3) if sv is not None else None,

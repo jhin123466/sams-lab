@@ -256,11 +256,20 @@ class Perovskite1DPDD:
             c_sc = 1.0 / (self.D_n / self.L)
             RG = R_tot - G_sc
 
-            # Node 0 (Anode / SAM boundary)
+            # Node 0 (Anode / SAM boundary) — self-consistent Sandberg dielectric drop
+            # shifts anode equilibrium target densities to x=0+ so V=0 dark strictly obeys n*p=ni^2.
+            du_raw = float(u_v[0] - u_metal_0)
+            in_range = abs(du_raw) < 15.0
+            du_sam = max(-15.0, min(15.0, du_raw))
+            yn_t0 = yn_eq_0 * math.exp(du_sam)
+            yp_t0 = yp_eq_0 * math.exp(-du_sam)
+            d_ynt0_du0 = yn_t0 if in_range else 0.0
+            d_ypt0_du0 = -yp_t0 if in_range else 0.0
+
             F[0] = (1.0 + alpha_sam) * u_v[0] - alpha_sam * u_v[1] - u_metal_0
-            fn_bc0 = S_n_int * (yn_v[0] - yn_eq_0)
+            fn_bc0 = S_n_int * (yn_v[0] - yn_t0)
             F[1] = c_sc * ((fn[0] - fn_bc0) - dx[0] * RG[0])
-            fp_bc0 = -S_p_ext * (yp_v[0] - yp_eq_0)
+            fp_bc0 = -S_p_ext * (yp_v[0] - yp_t0)
             F[2] = c_sc * (-(fp[0] - fp_bc0) - dx[0] * RG[0])
 
             # Interior nodes 1..N-2 (fully vectorized)
@@ -288,12 +297,12 @@ class Perovskite1DPDD:
                 np.array([
                     1.0 + alpha_sam,
                     -alpha_sam,
-                    c_sc * dfn_du0[0],
+                    c_sc * (dfn_du0[0] + S_n_int * d_ynt0_du0),
                     c_sc * dfn_du1[0],
                     c_sc * (dfn_dyn0[0] - S_n_int - dx[0] * dR_dyn[0]),
                     c_sc * dfn_dyn1[0],
                     c_sc * (-dx[0] * dR_dyp[0]),
-                    c_sc * (-dfp_du0[0]),
+                    c_sc * (-dfp_du0[0] + S_p_ext * d_ypt0_du0),
                     c_sc * (-dfp_du1[0]),
                     c_sc * (-dx[0] * dR_dyn[0]),
                     c_sc * (-dfp_dyp0[0] - S_p_ext - dx[0] * dR_dyp[0]),

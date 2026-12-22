@@ -33,7 +33,8 @@ Make sure [Git LFS](https://git-lfs.com/) is installed before cloning so the two
 | File | Size | Purpose | Accuracy |
 |---|---:|---|---|
 | `models/tm_homo_ft_head_821.pt` | ~185 MB | Fine-tuned Transformer-M HOMO predictor (`B3LYP/def2-SVP` frame) | Holdout MAE `0.094 eV`, full-set `0.035 eV` (`r = 0.989`) |
-| `models/samdomain_dipole_ft821.model` | ~53 MB | Fine-tuned MACE dipole predictor on `GFN2-xTB` geometry | MAE `0.771 D` |
+| `models/samdomain_dipole_mdp_s2_821.model` | ~49 MB | **Default (v3.8)** `MACE-MDP` 3D vector dipole predictor on `GFN2-xTB` geometry | VAL151 `0.053 D` / OOD18 `0.037 D` |
+| `models/samdomain_dipole_ft821.model` | ~53 MB | Legacy scalar MACE dipole predictor (fallback via `PEROV_MACE_MODEL`) | MAE `0.771 D` |
 
 ## Quick Start
 

@@ -16,7 +16,7 @@ CACHE = HERE / "cache" / "score_cache.json"
 _LOCK = threading.Lock()
 
 PHYS_COLS = (
-    "HOMO_eV", "dipole_raw_D", "dipole_xtb_D", "axial_cos",
+    "HOMO_eV", "dipole_raw_D", "dipole_xtb_D", "dipole_vec_D", "axial_cos",
     "logP", "SA", "MW", "f_sym", "sim_max", "nearest_known",
 )
 

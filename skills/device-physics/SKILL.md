@@ -4,11 +4,11 @@
 
 ## 核心架构（零外部商业 PDE 依赖）
 
-1. **刚性头基多锚定切割 + GFN2-xTB（`headgroup_xtb.py`）**：
-   - 切掉全部膦酸/羧酸锚定尾链（修复气相烷基链折叠 ADR-0009 与双锚定二聚体挂链 bug），计算沿分子法向投影偶极 `μ_head,∥`、空间投影面积 `Area_mol`、真实物理桥长 `d_bridge`（自动区分苯环共轭桥 `PhpPACz ~5.8 Å` 与直连 `C0 ~1.85 Å`）、ALPB 润湿能 `ΔG_H2O/HA` / `ΔG_DMSO/HA` 以及无碰撞顶面静电势极小值 `ESP_min_top`。
-   - 内置 236 个已算 SAM 磁盘缓存（`campaign/data/device_headgroup_cache.json`，命中 `~1 ms`）；新分子自动调用本机 `xtb`（`~0.7 s`）并回写缓存；无 `xtb` 环境自动降级 RDKit MMFF/Gasteiger 并显式打标。
-2. **器件物理核心（`device_physics.py` + `pdd_1d.py`，统一采用 1B 1D-PDD 求解器）**：
-   - **1B 1D-PDD（`~0.5 s/分子`）**：纯 Python 1D 稳态 Scharfetter–Gummel 泊松-漂移-扩散（PDD）偏微分方程求解器，含 Sandberg 2025 1 nm 介电分压、WKB 电子反隧穿/针孔分流、单层双通道空穴提取及非简并玻尔兹曼接触钳位（`Φ_pvk,eff ≤ |VBM| - 0.12 eV`），空间电荷堆积与 S-kink 自然涌现。
+1. **刚性头基多锚定切割 + v3.9 多构象 3D 头基与 `MACE-MDP s2` 矢量偶极（`headgroup_xtb.py`）**：
+   - 切掉全部膦酸/羧酸锚定尾链，去除旧版 `<=50` 原子单构象截断（动态 `min(6, 2*n_rot+2)` 构象），主母核质心轴 `n_hat`（不受外围扭转环偏斜），记录 `area_core_A2`、`d_bridge_3d_A` 与顶半部分偶极 `mu_top_par_xtb_D`。
+   - 默认采用 **`MACE-MDP s2` 矢量头偶极**（对照 PySCF 真值 `MAE = 0.054 D`；保留 `SAMS_HEADGROUP_DIPOLE=xtb` 一键回退至 v3.7 体制）；缓存 `campaign/data/device_headgroup_cache.json`（248 分子，原 v3.7 备份为 `.xtb_bak.json`）。
+2. **器件物理核心（`device_physics.py` + `pdd_1d.py`，v3.9 去硬编码 1B 1D-PDD）**：
+   - **1B 1D-PDD（`~0.5 s/分子`）**：纯 Python 1D 稳态 Scharfetter–Gummel 泊松-漂移-扩散求解器；含**自洽 Sandberg 1 nm 介电分压 Robin 边界**（暗态 `n(0)·p(0)/nᵢ² = 1.000000`）、**VBM 协变功函数钳位**（`[|VBM|-0.80, |VBM|-0.12]`，消除 `-5.45 eV` 100% 撞顶死区）、嵌插占位 `A_eff`、拓扑倾角、Born 极化与顶半偶极 `dPhi_top`（彻底取消旧 `0.50 eV` 魔法偏置）。
    - （内部 `_solve_1a` 仅保留作为 3 参数优化器加速初值搜索，最终前向预测与留一法 LOSO 输出统一走 1B 1D-PDD。）
 3. **衬底物理预设（`substrate`）**：
    - `ITO`（默认裸导电玻璃）：`Φ_sub = 4.30 eV`、`s_pin = 0.25`、`R_s,ext = 2.0 Ω·cm²`。
