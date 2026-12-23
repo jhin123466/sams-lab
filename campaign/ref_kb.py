@@ -24,7 +24,7 @@ SELF_SCORED_CACHE = HERE / "data" / "ref_kb_self_scored.json" if (HERE / "data" 
 
 CALIBRATION_DISCLAIMER = (
     "【口径纪律】已有母核与文献/基准库分子优先使用统一 B3LYP/def2-SVP 真 DFT 指标（彻底隐藏原始杂口径文献 HOMO/LUMO）；"
-    "仅对新生成或暂未补齐真 DFT 的分子采用代理模型预测（tm-homo + MACE ft821），并在每张分子卡片上明确标注口径。"
+    "仅对新生成或暂未补齐真 DFT 的分子采用代理模型预测（tm-homo + MACE-MDP 矢量偶极模长），并在每张分子卡片上明确标注口径。"
 )
 
 _FP_GEN = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=2048)

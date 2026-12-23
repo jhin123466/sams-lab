@@ -2,9 +2,17 @@
 
 默认模型：`samdomain_dipole_mdp_s2_821.model`（`AtomicDielectricMACE` 矢量头，基于 `MACE-MDP`
 在 641 条自有 `G16 B3LYP/def2-SVP // GFN2-xTB` 偶极三分量上二次微调）。
-实测（HPC A800，同 ft821 切分）：
+实测（同 ft821 切分；641/151 为家族分层同分布内插，非跨骨架泛化）：
   - VAL151：MAE 0.0534 D / RMSE 0.0732 D / r 0.9993 / cos +0.9996（原 ft821: 0.7710 D）
-  - OOD18（未见 B/D/E 核）：MAE 0.0369 D / r 0.9995 / Spearman 1.0000 / cos +0.9997（原 ft821: 0.6328 D）
+  - 严格 OOD17（未见 B/D/E 核；原 OOD18 含 1 条训练重叠 C0_Me_Me-4PACz 已剔除）：
+    MAE 0.0387 D / r 0.9995 / Spearman 1.0000 / cos +0.9997（原 ft821: 0.6580 D）
+  - 外部零泄漏中性集 n=109：MAE 0.1407 D（ft821: 1.2321 D / GFN2-xTB: 0.6626 D）
+
+权重查找顺序（不依赖固定目录层级，git worktree 也可用）：
+  1. `PEROV_MACE_MODEL`（显式文件路径，相对路径会回退到仓库根解析）；
+  2. `PEROV_MACE_MODEL_DIR`（目录环境变量，优先于仓库内 models/）；
+  3. 当前仓库 `models/`；
+  4. 通过 `.git` / git common-dir 解析出的主仓库根 `models/`。
 
 兼容回退：
   - 通过环境变量 `PEROV_MACE_MODEL` 指向 `samdomain_dipole_ft821.model`（或任意旧标量 `MACE` 权重）
@@ -60,17 +68,73 @@ MAX_BATCH_ATOMS = 240  # Atom-budget cap to prevent WDDM shared-memory spill on 
 
 _HERE = Path(__file__).resolve()
 _REPO = _HERE.parents[2]
-_CANDIDATE_MODELS = (
-    _REPO / "models" / "samdomain_dipole_mdp_s2_821.model",
-    _REPO / "models" / "samdomain_dipole_ft821.model",
+_MODEL_FILENAMES = (
+    "samdomain_dipole_mdp_s2_821.model",
+    "samdomain_dipole_ft821.model",
 )
 
 
+def _git_common_root() -> Optional[Path]:
+    """解析当前 checkout 的主仓库根目录（兼容 linked worktree 的 `.git` 文件）。"""
+    for parent in _HERE.parents:
+        g = parent / ".git"
+        if not g.exists():
+            continue
+        try:
+            if g.is_dir():
+                common = g
+            else:
+                text = g.read_text(encoding="utf-8", errors="replace").strip()
+                if not text.lower().startswith("gitdir:"):
+                    return parent
+                raw = text.split(":", 1)[1].strip()
+                gitdir = Path(raw)
+                if not gitdir.is_absolute():
+                    gitdir = (parent / gitdir).resolve()
+                cd_file = gitdir / "commondir"
+                if cd_file.is_file():
+                    cd = cd_file.read_text(encoding="utf-8", errors="replace").strip()
+                    common = (gitdir / cd).resolve() if cd else gitdir
+                else:
+                    common = gitdir.resolve()
+            return common.parent
+        except Exception:                              # noqa: BLE001
+            return parent
+    return None
+
+
+def _model_search_dirs() -> List[Path]:
+    dirs: List[Path] = []
+    env_dir = os.environ.get("PEROV_MACE_MODEL_DIR", "").strip()
+    if env_dir:
+        dirs.append(Path(env_dir).expanduser())
+    dirs.append(_REPO / "models")
+    common_root = _git_common_root()
+    if common_root is not None and common_root != _REPO:
+        dirs.append(common_root / "models")
+    seen: set[str] = set()
+    uniq: List[Path] = []
+    for d in dirs:
+        key = str(d).lower()
+        if key not in seen:
+            seen.add(key)
+            uniq.append(d)
+    return uniq
+
+
 def _resolve_default_model() -> Path:
-    for p in _CANDIDATE_MODELS:
-        if p.is_file():
-            return p
-    return _CANDIDATE_MODELS[0]
+    dirs = _model_search_dirs()
+    for d in dirs:
+        for name in _MODEL_FILENAMES:
+            p = d / name
+            if p.is_file():
+                return p
+    return dirs[0] / _MODEL_FILENAMES[0]
+
+
+def _candidate_model_paths() -> List[Path]:
+    """仅供诊断/测试：列出当前权重查找顺序中的全部候选路径。"""
+    return [d / name for d in _model_search_dirs() for name in _MODEL_FILENAMES]
 
 
 _DEFAULT_MODEL = _resolve_default_model()
@@ -83,7 +147,13 @@ _LOCK = threading.Lock()
 def _current_model_path() -> Path:
     env = os.environ.get("PEROV_MACE_MODEL", "").strip()
     if env:
-        return Path(env)
+        p = Path(env).expanduser()
+        if p.is_file() or p.is_absolute():
+            return p
+        for base in (_REPO, _git_common_root()):
+            if base is not None and (base / p).is_file():
+                return base / p
+        return p
     if MODEL != _DEFAULT_MODEL:
         return Path(MODEL)
     return _resolve_default_model()

@@ -1,5 +1,5 @@
 {
-  "_note": "v2.1 物理基线（ADR-0001/0003/0008/0009）：HOMO 先中（紧窗 [VBM+0.01, VBM+0.10] eV）再谈偶极/logP/SA，GFN2-xTB 唯一几何上的标量 MACE ft821 偶极。",
+  "_note": "v2.1 物理基线（ADR-0001/0003/0008/0011）：HOMO 先中（紧窗 [VBM+0.01, VBM+0.10] eV）再谈偶极/logP/SA，GFN2-xTB 唯一几何上的 MACE-MDP 矢量偶极模长（旧标量 ft821 可回退）。",
   "perovskite_vbm": -5.65,
   "homo_plateau": [0.01, 0.10],
   "homo_sigma_deep": 0.08,

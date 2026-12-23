@@ -2,7 +2,7 @@
 
 > 目标：把「分子 DFT 能级 / 刚性头基偶极 → 器件 Voc / Jsc / FF / PCE」写成一套可零拟合前向计算、亦支持单实验室 3 参数标定的多尺度物理引擎。
 > 实现位置：`skills/device-physics/`（`pdd_1d.py`、`headgroup_xtb.py`、`device_physics.py`），Agent 工具端点：`POST /tools/predict_device_pv`（前端卡片 `DevicePhysicsCard`）。
-> 状态：已修复原稿 C/D 段 3 处物理与符号漏洞，通过 5 项硬物理门禁、46 篇盲测集（纯钙钛矿去商业对照）与本组 `ITO/NiOx` 7-SAM 实测校验。
+> 状态：已修复原稿 C/D 段 3 处物理与符号漏洞，通过 5 项硬物理门禁与本组 `ITO/NiOx` 7-SAM 实测校验。历史 46 篇盲测集声明（`ΔVoc AUC = 0.731`）**审计核查中**：2026-12-21 43 篇复算仅 `0.5444 (ρ = −0.095)`，冻结前不得作为定论引用（详见 Tier 3 行）。
 > 主要依据：Akatsuka et al., *J. Mater. Chem. A* 2026, 14, 17569；Sandberg et al., *APL Energy* 2025, 3, 036107；Angus et al., *J. Phys. Chem. Lett.* 2024, 15(42)；Levine et al., *Joule* 2021, 5, 2915；Li et al., *ACS Appl. Energy Mater.* 2023, 6, 1239。
 
 ### 修订日志（v1 原稿 → v2 封装版核心修正）
@@ -275,7 +275,7 @@ E_{\mathrm{LUMO,solid}} &= E_{\mathrm{LUMO,gas}} - 0.30\,f_{\mathrm{Born}} - 0.3
 |---|---|---|---|
 | **Tier 1 · 物理门禁** | 5 项硬物理单测（`device_physics.py`） | **5 / 5 全部通过**（浅 HOMO 降 Voc、深势垒降 FF、膦酸优于羧酸、严守 SQ 辐射上限、NiOx 压缩浅 HOMO 损失） | 物理自洽 |
 | **Tier 2 · 1A vs 1B** | 12 经典 SAM（裸 ITO） | `Voc ρ = +0.951`，`FF ρ = +0.615`，`PCE ρ = +0.545` | 快算与 PDE 高度一致 |
-| **Tier 3 · 46 篇盲测** | 永久冻结 46 篇纯钙钛矿论文（去 40 篇 OPV 污染，**去商业对照 `NO_BENCH`** 290 对） | 零拟合 **`ΔVoc AUC = 0.731 (ρ = +0.42)`**，**`ΔFF AUC = 0.571`**（含每篇实提 VBM/Eg）；对照黑盒 LightGBM `NO_BENCH AUC = 0.477` | 显著超越黑盒 ML |
+| **Tier 3 · 46 篇盲测** | 永久冻结 46 篇纯钙钛矿论文（去 40 篇 OPV 污染，**去商业对照 `NO_BENCH`** 290 对） | 历史口径零拟合 **`ΔVoc AUC = 0.731 (ρ = +0.42)`**，**`ΔFF AUC = 0.571`**（含每篇实提 VBM/Eg）；对照黑盒 LightGBM `NO_BENCH AUC = 0.477`。**审计核查中**：2026-12-21 43 篇复算仅 `ΔVoc AUC = 0.5444 (ρ = −0.095)`（内部复算审计报告 `PDD_INPUT_AUDIT_AND_PIPELINE_REVIEW.md`），审计冻结前不得作为定论引用 | 历史口径优势待复核 |
 | **Tier 4A · 裸 ITO 案例** | `adma.202523249`（7 SAM，零拟合） | `1B-PDD` 直接把实测第一 **`p-Cl-Ph-4PACz`** 排在 **#1**（`25.32%` vs 实测 `26.58%`） | 零拟合抓准深 HOMO 高效分子 |
 | **Tier 4B · 本组 `ITO/NiOx`** | 7 SAM 同实验室实测（`Eg=1.53, VBM=-5.63`，零拟合 & 3参 LOSO） | 零拟合 `1A-NiOx`：**`Voc RMSE = 14.8 mV`、`FF RMSE = 1.33%`、`PCE RMSE = 0.54%`**（`1B-PDD`: `13.8 mV / 1.08% / 0.76%`）；5 平面母核 **`Voc ρ = +0.80~1.00`、`PCE ρ = +0.80~0.90`**，精准抓中 `Br-4PACz` 势垒致 FF 最低/HI 最高；3 参 LOSO：**`Voc RMSE = 7.6 mV`、`PCE RMSE = 0.53%`** | 验证 `NiOx` 体制与诊断徽章必要性 |
 

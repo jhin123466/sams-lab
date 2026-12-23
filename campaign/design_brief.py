@@ -22,7 +22,7 @@ class DesignBrief(BaseModel):
         le=-4.5,
         description="钙钛矿价带顶 VBM (eV)，唯一能级入口；系统自动按 [VBM+0.01, VBM+0.10] eV 紧窗优先对齐（HOMO 先中再谈其他）",
     )
-    dipole_min: float = Field(2.0, ge=0.0, le=8.0, description="目标分子偶极矩下限 (D)，GFN2-xTB 几何上的标量 MACE ft821 口径")
+    dipole_min: float = Field(2.0, ge=0.0, le=8.0, description="目标分子偶极矩下限 (D)，GFN2-xTB 几何上的 MACE-MDP 矢量偶极模长口径（ADR-0011）")
     dipole_max: float = Field(4.0, ge=0.0, le=10.0, description="目标分子偶极矩上限 (D)")
     logp_min: float = Field(2.0, ge=-2.0, le=8.0, description="目标浸润性 logP 下限（默认 2.0，防过亲水洗脱）")
     logp_max: float = Field(4.5, ge=-1.0, le=10.0, description="目标浸润性 logP 上限（默认 4.5，防过疏水不铺展）")

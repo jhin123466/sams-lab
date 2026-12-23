@@ -13,7 +13,7 @@
 | backend | 在哪跑 | 偶极几何 | 组成 | 速度 |
 |---|---|---|---|---|
 | `ft`     | liu 4090 | ETKDG | FT-TM + MACE + SA（现状，默认） | 0.6 s/个 + 往返 |
-| `local`  | **本机 GPU** | **xTB** | tm-homo(FT head) + MACE ft204(cuda) + sa-score | ~3.6 s/个 |
+| `local`  | **本机 GPU** | **xTB** | tm-homo(FT head) + MACE-MDP s2(cuda, 旧 ft821 可回退) + sa-score | ~3.6 s/个 |
 | `auto`   | 先 local，失败退回 ft | — | — | — |
 
 `local` 与 `ft` 权重相同、只差 rdkit/torch 版本，HOMO 差约 0.002 eV（历史实测）。

@@ -14,6 +14,11 @@ Voc, Jsc, FF, PCE via our pure-Python 1D steady-state Scharfetter-Gummel Poisson
      s_pin=0.04, deeper Phi_sub=4.85 eV, lower pinhole/Rs), `"FTO"`.
   4. Single-Lab Calibration (`calibrate_single_lab`): fits ONLY 3 global stack constants
      (`voc_shift_eV`, `s_pin`, `R_s_ext`) and evaluates out-of-sample Leave-One-SAM-Out (LOSO) with 1B PDD.
+  5. Headgroup dipole: production default `SAMS_HEADGROUP_DIPOLE="mdp"` (`MACE-MDP s2` vector head,
+     `mu_head_par_mdp_v39_D`, ADR-0011); `SAMS_HEADGROUP_DIPOLE="xtb"` keeps the legacy v3.7 xTB calibration.
+     Effective v3.9 de-hardcoded parameters: `use_dehard = (dip_mode != "xtb")`, `gamma_top = 0.35`,
+     Born solvation correction `born_f`; `s_pin` from substrate presets (ITO 0.25 / ITO/NiOx 0.04 / FTO 0.25).
+     No `gamma_dip=0.42` parameter exists in this codebase.
 """
 from __future__ import annotations
 
@@ -377,7 +382,7 @@ def _diagnostic_badges(hg: Dict) -> Dict:
         "max_top_chain_ha": int(max_chain) if max_chain is not None else None,
         "max_top_sub_ha": int(max_sub) if max_sub is not None else None,
         "flex_badge": flex_badge,
-        "headgroup_source": hg.get("headgroup_source", "xtb_gfn2_rigid"),
+        "headgroup_source": hg.get("headgroup_source", "mdp_s2_boltz"),
     }
 
 

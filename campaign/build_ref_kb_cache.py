@@ -4,7 +4,7 @@
 输出至独立只读缓存 `campaign/cache/ref_kb_self_scored.json`。
 
 默认先极速补齐全部 269 分子的 `TM-HOMO 821`、`SA`、`logP`（约 5 秒），
-再用 6 线程补齐 `GFN2-xTB` 几何 + 3D 偶极矢量 + `MACE ft821` 偶极（断点续跑、每 20 条落盘）。
+再用 6 线程补齐 `GFN2-xTB` 几何 + 3D 偶极矢量 + `MACE-MDP s2` 偶极（断点续跑、每 20 条落盘）。
 """
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ except Exception:                                     # noqa: BLE001
 def _save(out: Path, entries: dict) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     payload = {
-        "protocol": "TM-HOMO_821 + MACE_ft821 + GFN2-xTB(seed=42) + Crippen_logP + RDKit_SA",
+        "protocol": "TM-HOMO_821 + MACE-MDP_s2_821 + GFN2-xTB(seed=42) + Crippen_logP + RDKit_SA",
         "updated": time.strftime("%Y-%m-%d %H:%M"),
         "count": len(entries),
         "entries": entries,
@@ -112,7 +112,7 @@ def main() -> int:
         can for can, rec in entries.items()
         if rec.get("dipole_xtb_D") in (None, "") or rec.get("axial_cos") in (None, "")
     ]
-    print(f"[2/2] 补齐 GFN2-xTB + MACE ft821 轴向偶极: 待算 {len(todo)} 个（{a.workers} 线程）...")
+    print(f"[2/2] 补齐 GFN2-xTB + MACE-MDP 矢量偶极: 待算 {len(todo)} 个（{a.workers} 线程）...")
     t1 = time.time()
     done = 0
     for i in range(0, len(todo), 24):

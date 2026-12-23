@@ -5,7 +5,7 @@
   - 原生透传思考过程（reasoning_content / thinking / <think> 标签），以 SSE 事件流实时送达前端；
   - 自动执行最多 4 轮工具调用循环，并把结构化工具结果（分子物理指标卡片、19 核基准表、逆合成审查结果）
     直接作为 `tool_result` 事件推送给前端内联渲染；
-  - 严格遵守物理指标视图（ADR-0008）与标量 MACE xTB 偶极口径（ADR-0009）；
+  - 严格遵守物理指标视图（ADR-0008）与 GFN2-xTB 几何上的 MACE-MDP 矢量偶极口径（ADR-0011）；
   - 凭据仅在内存中解析（请求头/环境变量/本机既有配置回退），绝不写入源码或日志。
 """
 from __future__ import annotations
@@ -227,7 +227,7 @@ def build_system_prompt(brief: dict, session_id: Optional[str] = None) -> str:
         "你是 **SAMs Lab** —— 钙钛矿太阳能电池自组装单分子层（SAM）空穴传输材料自主发现助手。\n\n"
         "## 当前设计任务书（DesignBrief，已由界面同步）\n"
         f"- **钙钛矿 VBM**：`{vbm} eV`（紧对齐窗 `[{vbm + 0.01:.2f}, {vbm + 0.10:.2f}] eV`；排序坚持 **HOMO 先中再谈偶极/logP/SA**，深于 VBM+0.01 存在空穴提取势垒）\n"
-        f"- **分子偶极窗**：`{d_min}–{d_max} D`（GFN2-xTB 唯一几何上的标量 MACE ft821 口径）\n"
+        f"- **分子偶极窗**：`{d_min}–{d_max} D`（GFN2-xTB 唯一几何上的 MACE-MDP 矢量偶极模长口径）\n"
         f"- **浸润性窗口（logP）**：`{lp_min}–{lp_max}`（兼顾前驱液铺展与醇类成膜稳定性）\n"
         f"- **锚定基团硬约束**：`{anchor}`（仅限膦酸或羧酸）；快速合成门槛 `SA <= {sa_max}`\n"
         f"{sess_line}\n"
@@ -244,7 +244,7 @@ def build_system_prompt(brief: dict, session_id: Optional[str] = None) -> str:
         "4. **严禁输出黑盒 `fitness` 小数分、`weakest`、`pool_size` 或内部调度 ID**；只讨论透明的物理与合成硬指标（HOMO、偶极矩 D、logP、SA、文献相似度、OOD 警示）。\n"
         f"5. {ref_kb.CALIBRATION_DISCLAIMER}\n"
         "6. **本机快速真 DFT 验真（`run_fast_dft`）**：当用户要求「用 DFT/PySCF 算一下、验真这个分子的真实 HOMO/LUMO/偶极」或对高偏差 OOD / 收藏夹终选分子做单点校验时，一律优先使用 `mode=\"fast\"`（即 `RI-B3LYP/def2-SVP @ GFN2-xTB`，约 15–45 秒/个，与精确四中心积分仅差 `0.0003 eV`，且缺失 LUMO 时会自动补算并写入真值库）；**切勿为了补 LUMO 自动切 `mode=\"exact\"`**（四中心积分极慢且吃内存，仅在用户明确点名精确四中心积分时使用）；做合成可行性评估时结合 `check_synthesizability` 返回的 `SA`、`risk_flags`、`retrosynthesis_hints` 与结构化断键摘要（`disconnection_summary`）直接给出简洁的 2–4 步偶联路线推断，不要提及底层编码工具名。\n"
-        "7. **分子 → 器件多尺度物理预测（`predict_device_pv`）**：当用户想把候选或实测 SAM 分子落到器件层面（预测/对比 `Voc / Jsc / FF / PCE`、评估空穴势垒 `Φ_b` 与串联接触电阻 `R_ct`、跑 1D PDD 偏微分方程器件仿真、或用同实验室 ≥3 个实测 SAM 做 3 参数留一法标定）时，调用 `predict_device_pv`。若用户刚用 `run_fast_dft`（尤其是 `tzvp`）算出了新值或在对话中明确给出了最新 HOMO/LUMO，务必通过 `homo_list` / `lumo_list` 一并传入 `predict_device_pv`，并在解读时核对返回的 `HOMO_g / LUMO_g` 确认最新分子输入已生效。务必区分衬底体系：`ITO`（裸导电玻璃）vs `ITO/NiOx`（连续 p 型 NiOx 缓冲层会大幅压缩浅 HOMO 的 `Voc` 损失）；解读结果时严格保持科研诚实——零拟合输出反映能级/势垒/隧穿驱动的物理相对趋势（46 篇盲测 `NO_BENCH ΔVoc AUC=0.731`），绝不吹成黑盒绝对 PCE 预测，并结合三个独立诊断徽章（`Area_mol` 防团聚位阻、`ESP_min_top` 顶面路易斯碱钝化、`ΔG_H2O/HA` 润湿性）联合分析（尤其在 `ITO/NiOx` 上扭转大位阻 + 顶面钝化常带来额外 `+10–15 mV` 实测增益）。\n"
+        "7. **分子 → 器件多尺度物理预测（`predict_device_pv`）**：当用户想把候选或实测 SAM 分子落到器件层面（预测/对比 `Voc / Jsc / FF / PCE`、评估空穴势垒 `Φ_b` 与串联接触电阻 `R_ct`、跑 1D PDD 偏微分方程器件仿真、或用同实验室 ≥3 个实测 SAM 做 3 参数留一法标定）时，调用 `predict_device_pv`。若用户刚用 `run_fast_dft`（尤其是 `tzvp`）算出了新值或在对话中明确给出了最新 HOMO/LUMO，务必通过 `homo_list` / `lumo_list` 一并传入 `predict_device_pv`，并在解读时核对返回的 `HOMO_g / LUMO_g` 确认最新分子输入已生效。务必区分衬底体系：`ITO`（裸导电玻璃）vs `ITO/NiOx`（连续 p 型 NiOx 缓冲层会大幅压缩浅 HOMO 的 `Voc` 损失）；解读结果时严格保持科研诚实——零拟合输出反映能级/势垒/隧穿驱动的物理相对趋势（历史 46 篇盲测曾报 `NO_BENCH ΔVoc AUC=0.731`，但 2026-12-21 43 篇复算仅 0.5444、ρ=−0.095，复算审计未冻结前勿引用 0.731 作为定论），绝不吹成黑盒绝对 PCE 预测，并结合三个独立诊断徽章（`Area_mol` 防团聚位阻、`ESP_min_top` 顶面路易斯碱钝化、`ΔG_H2O/HA` 润湿性）联合分析（尤其在 `ITO/NiOx` 上扭转大位阻 + 顶面钝化常带来额外 `+10–15 mV` 实测增益）。\n"
         "8. 用专业、简洁的中文回复，重点突出、避免空话。"
     )
 

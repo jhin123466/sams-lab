@@ -2,7 +2,7 @@
 
 核心契约：
   - 三条设计路线（quick_design / explore_sams / stepwise_design）统一接收 DesignBrief；
-  - 单一计算口径：perovskite_vbm 非对称紧对齐 [VBM+0.01, VBM+0.10] eV + GFN2-xTB 标量 MACE ft821 偶极（ADR-0009）+ logP 双边窗口；
+  - 单一计算口径：perovskite_vbm 非对称紧对齐 [VBM+0.01, VBM+0.10] eV + GFN2-xTB 几何上的 MACE-MDP 矢量偶极（整分子筛选取模长，ADR-0011）+ logP 双边窗口；
   - 严格真 DFT 优先边界（972 唯一分子：269 文献库全覆写 + 821 DFT 库 + 19 裸核 + 20 历史回收 G16 + 本机 PySCF 验真回流，全量含 LUMO）；
   - 物理指标视图：隐藏黑盒 fitness 小数、weakest、pool_size、cid 及杂口径原文献 HOMO/LUMO；单结 SQ 极限（33.7%）显式标注；
   - 步进协同设计维护持久化 DesignSession（跨轮去重 + 钦点 Shortlist + 独立 unpin/reject）与三档取代模式；
@@ -1147,7 +1147,7 @@ def mol_3d(req: Mol3DReq):
 
 @app.post("/tools/score_smiles", summary="实时评估自定义 SMILES 的统一物理指标")
 def score_smiles(req: ScoreReq):
-    """按 DesignBrief 口径计算指定 SMILES 的 HOMO、分子偶极（GFN2-xTB 标量 MACE ft821）、logP、SA、文献相似度与达标状态，并附 2D 结构图。"""
+    """按 DesignBrief 口径计算指定 SMILES 的 HOMO、分子偶极（GFN2-xTB 几何上的 MACE-MDP 矢量偶极）、logP、SA、文献相似度与达标状态，并附 2D 结构图。"""
     goal = req.to_goal(S.load_goal(HERE / "goal_start.json"))
     res, _ = AC._tool_score_custom_smiles(req.smiles_list[:6], goal_overrides=goal)
     imgs = []
@@ -1543,7 +1543,8 @@ def _predict_device_pv_impl(req: DevicePVReq, on_progress=None):
         "items": ordered_items,
         "note": (
             f"多尺度器件物理引擎（{sub_name} · 1D-PDD PDE）：零拟合输出反映能级匹配/势垒/隧穿驱动的相对器件趋势"
-            "（46 篇盲测 NO_BENCH ΔVoc AUC=0.731）；Area/ESP_top/ΔG_H2O 为独立诊断徽章，不硬乘进 PCE 公式。"
+            "（历史 46 篇盲测宣称 NO_BENCH ΔVoc AUC=0.731，但 2026-12-21 43 篇复算仅 0.5444，待审计后冻结，勿作定论）；"
+            "Area/ESP_top/ΔG_H2O 为独立诊断徽章，不硬乘进 PCE 公式。"
             + cal_notice
         ),
     }

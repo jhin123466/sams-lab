@@ -1,6 +1,6 @@
 # SAMs Lab — 钙钛矿 SAM 自主发现 Agent 架构与使用指南（v3.5）
 
-> 本文档与代码库完全同步，统一领域术语见根目录 [CONTEXT.md](../CONTEXT.md)，全部 10 项架构决策记录见 [docs/adr/](../docs/adr/)。
+> 本文档与代码库完全同步，统一领域术语见根目录 [CONTEXT.md](../CONTEXT.md)，全部 11 项架构决策记录见 [docs/adr/](../docs/adr/)。
 
 ---
 
@@ -12,7 +12,7 @@
 - **科研工具后端（`campaign/agent_server.py` + `campaign/chat_runtime.py`）**：FastAPI 服务与流式 Function Calling 引擎，三条设计路线共享同一份结构化 `DesignBrief`（[ADR-0004](../docs/adr/0004-unified-design-brief-and-ref-kb-cache.md)），并由 `campaign/dft_truth.py` 统一把关「已有库/母核真 DFT 优先、新生成分子代理预测」的口径边界。
 - **物理计算与可移植 Skill 层（`skills/`）**：
   - 电子结构代理：`tm-homo`（基于 821 条 `B3LYP/def2-SVP` 二次微调的 Transformer-M，自动优先 GPU 推理、输入 `ETKDG(seed=42)` 3D 构象；`val MAE = 0.094 eV`，全库回测 `MAE = 0.035 eV, r = 0.989`）。
-  - 分子偶极代理：`dipole`（基于 `GFN2-xTB` 平衡几何的 `MACE ft821` 标量偶极模型，`MAE = 0.771 D`）。
+  - 分子偶极代理：`dipole`（基于 `GFN2-xTB` 平衡几何的 `MACE-MDP s2` 矢量头偶极模型，整分子筛选取 `||vec_D||`，VAL151 MAE = 0.053 D（家族分层同分布内插）/ 严格 OOD17 MAE = 0.039 D；旧标量 `ft821` 0.771 D 保留为 `PEROV_MACE_MODEL` 回退，[ADR-0011](../docs/adr/0011-mace-mdp-vector-dipole.md)）。
   - 3D 构象、量子化学与器件物理：`conformer3d`（6 线程并行 `GFN2-xTB` + SDF 缓存）、`pyscf-dft`（跨平台本机快速真 DFT 单点 `RI-B3LYP(b3lypg)/def2-SVP @ GFN2-xTB`，算完自动回流真值库）、`device-physics`（分子 → 器件多尺度物理引擎：1B 纯 Python 1D Scharfetter–Gummel PDD 偏微分方程 + `ITO / ITO/NiOx / FTO` 衬底预设 + 独立界面诊断徽章 + 单实验室 3 参 LOSO 标定）、`mol-logp`（Wildman-Crippen `logP`）、`sa-score`（RDKit SA）、`mol-draw`、`smiles-parse`、`split-core`、`janus-generate`。
 
 ---
@@ -23,13 +23,13 @@
 三条设计路线共享同一份任务书（支持前端 `0.01 eV` 精度实时微调）：
 
 1. **钙钛矿 VBM（`perovskite_vbm`, eV）**：唯一能级外部入口，紧对齐窗口 `[VBM + 0.01, VBM + 0.10] eV`（[ADR-0001](../docs/adr/0001-asymmetric-vbm-alignment.md)）。排序严格执行 **HOMO 先中再谈其他** 的分层机制：HOMO 命中窗口的分子恒排在未命中分子之前，深于 `VBM + 0.01 eV` 立即标记 **势垒风险**。
-2. **分子偶极窗（`dipole_window`, D）**：默认 `2.0–4.0 D`，采用 `GFN2-xTB` 平衡几何上的标量偶极模长（[ADR-0009](../docs/adr/0009-revert-dipole-to-scalar-mace-xtb.md)，取代气相轴向投影方案）。
+2. **分子偶极窗（`dipole_window`, D）**：默认 `2.0–4.0 D`，采用 `GFN2-xTB` 平衡几何上的 `MACE-MDP s2` 矢量偶极模长 `||vec_D||`（[ADR-0011](../docs/adr/0011-mace-mdp-vector-dipole.md)，取代 ADR-0009；不做气相轴向投影；旧标量 `ft821` 仅作回退）。
 3. **浸润性窗口（`logP`）**：默认 `2.0–4.5` 双边窗口，兼顾钙钛矿前驱液铺展与醇类成膜稳定性（[ADR-0003](../docs/adr/0003-logp-wettability-window-in-fitness.md)）。
 4. **锚定与合成门槛**：锚定基团严格限定膦酸（`-P(=O)(O)O`）或羧酸（`-C(=O)O`），快速合成门槛 `SA <= 2.5`。
 
 ### 2.2 真 DFT 与代理预测的分界线（`campaign/dft_truth.py`）
 - **真 DFT 真值（绿色 `DFT 真值` 徽章）**：19 个母核基准 + 821 DFT 库 + 269 文献库中已实算条目（均统一为 `B3LYP/def2-SVP @ GFN2-xTB`），任意工具命中 Canonical SMILES 即直接返回真 DFT 的 HOMO 与偶极，并关闭代理模型 OOD 警报。支持对 `campaign/data/ref_kb_dft_269.json` 按修改时间热重载。
-- **代理模型预测（灰标 `代理预测` 徽章）**：仅在步进/完整探索中生成的新分子，或文献库中尚未完成 DFT 补算的条目使用代理模型（`tm-homo` + `MACE ft821`），对 `SO2Me / CF3 / CN / N` 等外域高偏差族自动提示 `OOD` 警示以建议 `B3LYP/def2-SVP` 验真。
+- **代理模型预测（灰标 `代理预测` 徽章）**：仅在步进/完整探索中生成的新分子，或文献库中尚未完成 DFT 补算的条目使用代理模型（`tm-homo` + `MACE-MDP` 矢量偶极，旧 `ft821` 仅兼容回退），对 `SO2Me / CF3 / CN / N` 等外域高偏差族自动提示 `OOD` 警示以建议 `B3LYP/def2-SVP` 验真。
 - **物理指标视图（[ADR-0008](../docs/adr/0008-prune-non-robust-heuristics-and-unify-presentation.md)）**：面向用户彻底隐藏黑盒 `fitness` 小数、`weakest`、`pool_size` 与杂口径原始文献 HOMO/LUMO。
 
 ---
@@ -109,8 +109,9 @@ python campaign/smoke/test_agent_fixes.py
 | ADR | 决策主题 | 当前状态 |
 |---|---|---|
 | [ADR-0001](../docs/adr/0001-asymmetric-vbm-alignment.md) | `perovskite_vbm` 唯一入口 + 紧对齐窗 `[VBM+0.01, VBM+0.10] eV` 与 HOMO 先中分层排序 | 已落地并验证 |
-| [ADR-0002](../docs/adr/0002-signed-axial-dipole.md) | 有符号轴向偶极 `μ∥` | 已被 ADR-0009 取代 |
-| [ADR-0009](../docs/adr/0009-revert-dipole-to-scalar-mace-xtb.md) | 回退为 GFN2-xTB 标量 MACE `ft821` 偶极（2.0–4.0 D 窗） | 已落地并验证 |
+| [ADR-0002](../docs/adr/0002-signed-axial-dipole.md) | 有符号轴向偶极 `μ∥` | 已被 ADR-0009 取代（现行见 ADR-0011） |
+| [ADR-0009](../docs/adr/0009-revert-dipole-to-scalar-mace-xtb.md) | 回退为 GFN2-xTB 标量 MACE `ft821` 偶极（2.0–4.0 D 窗） | 已被 ADR-0011 取代 |
+| [ADR-0011](../docs/adr/0011-mace-mdp-vector-dipole.md) | 默认升级为 `MACE-MDP s2` 矢量头偶极（51.72 MB，SHA256 `9a17dbad0241c835`；VAL151 0.0534 D / 严格 OOD17 0.0387 D / 外部 n=109 0.1407 D；整分子模长窗与刚性头基轴向投影两套口径） | 已落地并验证 |
 | [ADR-0003](../docs/adr/0003-logp-wettability-window-in-fitness.md) | `logP` 双边窗口 `[2.0, 4.5]` 纳入排序 | 已落地并验证 |
 | [ADR-0004](../docs/adr/0004-unified-design-brief-and-ref-kb-cache.md) | 三路线统一 `DesignBrief` + 269 文献库真 DFT 优先隔离缓存 | 已落地并验证（**269/269 100% 统一 PySCF 真 DFT 全覆写**，总真值库 944 唯一分子） |
 | [ADR-0005](../docs/adr/0005-stateful-stepwise-design-session.md) | 步进设计持久化 `DesignSession` + `Shortlist` + CSV/3D SDF 导出 | 已落地并验证 |

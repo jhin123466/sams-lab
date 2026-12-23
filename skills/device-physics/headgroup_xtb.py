@@ -5,9 +5,10 @@ Design goals:
   - Distinguishes phenylene-bridged linkers (e.g. PhpPACz ~5.8 A) from direct-core C0 (~1.85 A).
   - Auto-discovers `xtb` cross-platform via skills/conformer3d (`PEROV_XTB_BIN` > default > PATH).
   - Uses a persistent canonical-SMILES JSON cache (`campaign/data/device_headgroup_cache.json`) for instant 1 ms lookup
-    on all 236 precomputed SAMs, and computes + caches any new SAM on the fly (~0.7 s with xtb).
-  - Gracefully falls back to RDKit MMFF + Gasteiger charges if `xtb` is unavailable on a remote machine
-    (explicitly tagged `headgroup_source = "rdkit_fallback"` vs `"xtb_gfn2_rigid"`).
+    on all 250 precomputed SAMs, and computes + caches any new SAM on the fly (~0.7 s with xtb).
+  - Uses `MACE-MDP s2` vector dipole by default (`SAMS_HEADGROUP_DIPOLE=mdp`, ADR-0011; `=xtb` fallback);
+    falls back to RDKit MMFF geometry + `mdp_mmff_fallback` dipole if `xtb` is unavailable on a remote machine
+    (tagged `headgroup_source` as `mdp_s2_boltz` / `xtb_gfn2_rigid` / `mdp_mmff_fallback` / `rdkit_fallback`).
 """
 from __future__ import annotations
 
@@ -554,8 +555,8 @@ def compute_headgroup_descriptors(
 ) -> Optional[Dict]:
     """Extract rigid-headgroup dipole, steric area, bridge length, ALPB wetting, and top-face ESP_min_top.
 
-    dipole_mode: "xtb" (default, preserves existing 1D-PDD calibration & 5/5 physics gates) or
-                 "mdp" (opt-in DFT-grade MACE-MDP vector; also controllable via SAMS_HEADGROUP_DIPOLE).
+    dipole_mode: "mdp" (default, DFT-grade MACE-MDP s2 vector dipole; the production default locked by ADR-0011;
+                 also controllable via SAMS_HEADGROUP_DIPOLE) or "xtb" (legacy v3.7 fallback preserving old 1D-PDD calibration).
                  Additive fields mu_head_par_mdp_D / mu_head_perp_mdp_D / mu_head_vec_mdp_D are always
                  recorded on newly computed entries when the dipole skill is available.
     """

@@ -44,7 +44,7 @@ DEFAULTS = {
     "homo_sigma_shallow": 0.12,     # 浅于 VBM+0.10 -> 紧凑衰减
     "homo_frame": "FT_821",
     "homo_cal_mode": "off",         # off（821 新头）| family（旧 188 头分族校准）| global
-    "dipole_source": "xtb",         # 唯一几何与偶极口径（ADR-0008/0009：GFN2-xTB + 标量 MACE ft821）
+    "dipole_source": "xtb",         # 唯一几何与偶极口径（ADR-0011：GFN2-xTB + MACE-MDP 矢量偶极模长；旧 ft821 可回退）
     "dipole_window": [2.0, 4.0],    # 标量分子偶极默认窗（ADR-0009）
     "dipole_mode": "gate",          # gate: 带外 ×0.3 | hard: 带外 0 | off: 不看偶极
     "dipole_out_factor": 0.3,
@@ -144,7 +144,7 @@ def _novelty(sim, goal):
 
 
 def dipole_value(row: dict, goal: dict, source: str | None = None):
-    """GFN2-xTB 唯一口径：MACE ft821 标量偶极模长（ADR-0009，不在气相柔性链上做轴向投影）。"""
+    """GFN2-xTB 唯一口径：MACE-MDP 矢量偶极模长（ADR-0011，不在气相柔性链上做轴向投影）。"""
     raw = _num(row.get("dipole_xtb_D"))
     if not math.isfinite(raw):
         return float("nan")
@@ -323,7 +323,7 @@ def _skills():
 
 
 def xtb_dipole(smiles: str, seed: int = 42):
-    """SMILES -> (D, reason)。xTB 几何 + MACE ft204，**不标定**（标定属于 ETKDG 管线）。"""
+    """SMILES -> (D, reason)。xTB 几何 + 当前 dipole skill 模型（默认 MACE-MDP s2，旧 ft821 可回退），**不标定**（标定属于 ETKDG 管线）。"""
     _skills()
     from conformer3d import xtb_conformer
     from dipole import dipole
